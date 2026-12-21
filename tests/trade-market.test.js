@@ -254,10 +254,45 @@ test('при нулевом точном результате используе
   assert.equal(provider.calls.fetch.length, 1);
 });
 
+test('при отсутствии строгих похожих предложений используется второй, более широкий count-порог', async () => {
+  const rows = [
+    listingRow({
+      id: 'broad-ok',
+      price: 1,
+      currency: 'divine',
+      hashes: { explicit: [['explicit.stat_cold', [0]], ['explicit.stat_life', [1]]] },
+    }),
+    listingRow({ id: 'too-few', price: 2, currency: 'divine', hashes: { explicit: [['explicit.stat_cold', [0]]] } }),
+  ];
+  const provider = makeProvider({
+    search: ({ payload, index }) => {
+      const group = payload.query.stats?.[0];
+      if (group?.type === 'and') return { id: 'none', total: 0, result: [] };
+      if (group?.value?.min === 3) return { id: 'strict-empty', total: 0, result: [] };
+      if (group?.value?.min === 2) return { id: 'broad', total: 2, result: ['broad-ok', 'too-few'] };
+      throw new Error(`неожиданный запрос #${index}`);
+    },
+    fetch: () => ({ result: rows }),
+  });
+  const service = makeService(provider);
+  const result = await service.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'similar');
+  assert.equal(result.minMatched, 2);
+  assert.equal(result.sampleCount, 1);
+  assert.equal(result.totalListings, 2);
+  assert.equal(result.matchedStatCount, 2);
+  assert.match(result.notice, /не менее 2 из 4/);
+  assert.equal(provider.calls.search.length, 3);
+  assert.equal(provider.calls.search[1].payload.query.stats[0].value.min, 3);
+  assert.equal(provider.calls.search[2].payload.query.stats[0].value.min, 2);
+});
+
 test('если по статам ничего нет, выполняется честный fallback только по базе и редкости', async () => {
   const provider = makeProvider({
     search: ({ payload, index }) => {
-      if (index < 3) return { id: `empty-${index}`, total: 0, result: [] };
+      if (index < 4) return { id: `empty-${index}`, total: 0, result: [] };
       return { id: 'base', total: 10, result: ['x'] };
     },
     fetch: () => ({
@@ -273,9 +308,11 @@ test('если по статам ничего нет, выполняется ч�
   assert.equal(result.minMatched, 0);
   assert.equal(result.sampleCount, 1);
   assert.match(result.notice, /только по базе и редкости/);
-  assert.equal(provider.calls.search.length, 3);
-  assert.equal(provider.calls.search[2].payload.query.stats, undefined);
-  assert.equal(provider.calls.search[2].payload.query.type, 'Test Bow');
+  assert.equal(provider.calls.search.length, 4);
+  assert.equal(provider.calls.search[1].payload.query.stats[0].value.min, 3);
+  assert.equal(provider.calls.search[2].payload.query.stats[0].value.min, 2, 'второй похожий порог — 35% от четырёх статов');
+  assert.equal(provider.calls.search[3].payload.query.stats, undefined);
+  assert.equal(provider.calls.search[3].payload.query.type, 'Test Bow');
 });
 
 test('повторные продавцы схлопываются по минимальной цене, неизвестная валюта пропускается', async () => {
@@ -311,7 +348,7 @@ test('пустой рынок и неизвестная база дают пон
   assert.equal(empty.reason, 'market_no_listings');
   assert.equal(empty.statCount, 4);
   assert.ok(empty.tradeUrl);
-  assert.equal(emptyProvider.calls.search.length, 3);
+  assert.equal(emptyProvider.calls.search.length, 4);
   assert.equal(emptyProvider.calls.fetch.length, 0);
 
   const unknownProvider = makeProvider({
@@ -456,6 +493,93 @@ test('русский магический предмет ищется на ru-х
   assert.equal(provider.calls.fetch[0].lang, 'ru');
   assert.equal(provider.calls.search[0].payload.query.type, 'Звенящий посох');
   assert.equal(provider.calls.search[0].payload.query.filters.type_filters.filters.rarity.option, 'magic');
+});
+
+test('расширенное копирование: диапазоны роллов и метаданные не мешают распознать все моды, включая desecrated', async () => {
+  const text = [
+    'Класс предмета: Двуручные мечи',
+    'Редкость: Редкий',
+    'Вихревой свежеватель',
+    'Изогнутый клинок',
+    '--------',
+    'Уровень предмета: 55',
+    '--------',
+    '{ Префикс "Покалывающий" (Уровень: 10) — Урон, Стихийный, Молния, Атака }',
+    'Добавляет от 1 до 6(6-10) урона от молнии',
+    '{ Префикс "Остужающий" (Уровень: 8) — Урон, Стихийный, Холод, Атака }',
+    'Добавляет от 13(9-13) до 21(14-22) урона от холода',
+    '{ Очернённое Префикс "Гнетущий" (Уровень: 6) — Урон, Физический, Атака }',
+    '65(65-84)% увеличение физического урона',
+    '{ Суффикс "бедствия" (Уровень: 3) — Атака, Критический }',
+    '45(37-46)% повышение шанса критического удара',
+    '{ Суффикс "полудня" (Уровень: 1) — Атака }',
+    '+51(41-60) к меткости',
+    '{ Суффикс "мангуста" (Уровень: 8) — Характеристика }',
+    '+7(5-8) к ловкости',
+    '15% увеличение радиуса обзора',
+  ].join('\n');
+  const statsRu = {
+    result: [
+      {
+        id: 'explicit',
+        entries: [
+          { id: 'explicit.stat_lightning', text: 'Добавляет от # до # урона от молнии', type: 'explicit' },
+          { id: 'explicit.stat_cold', text: 'Добавляет от # до # урона от холода', type: 'explicit' },
+          { id: 'explicit.stat_phys', text: '#% увеличение физического урона', type: 'explicit' },
+          { id: 'explicit.stat_crit', text: '#% повышение шанса критического удара', type: 'explicit' },
+          { id: 'explicit.stat_accuracy_local', text: '# к меткости (На предмете)', type: 'explicit' },
+          { id: 'explicit.stat_accuracy', text: '# к меткости', type: 'explicit' },
+          { id: 'explicit.stat_dex', text: '# к ловкости', type: 'explicit' },
+          { id: 'explicit.stat_light_radius', text: '#% увеличение радиуса обзора', type: 'explicit' },
+        ],
+      },
+      {
+        id: 'desecrated',
+        entries: [{ id: 'desecrated.stat_phys', text: '#% увеличение физического урона', type: 'desecrated' }],
+      },
+    ],
+  };
+  const itemsRu = { result: [{ id: 'weapon', entries: [{ type: 'Изогнутый клинок' }] }] };
+  const hashes = {
+    explicit: [
+      ['explicit.stat_lightning', [0]],
+      ['explicit.stat_cold', [1]],
+      ['explicit.stat_crit', [3]],
+      ['explicit.stat_accuracy_local', [5]],
+      ['explicit.stat_dex', [6]],
+      ['explicit.stat_light_radius', [7]],
+    ],
+    desecrated: [['desecrated.stat_phys', [0]]],
+  };
+  const provider = makeProvider({
+    statsRu,
+    itemsRu,
+    search: () => ({ id: 'q-sword', total: 1, result: ['sword'] }),
+    fetch: () => ({ result: [listingRow({ id: 'sword', price: 5, currency: 'divine', hashes })] }),
+  });
+  const result = await makeService(provider).estimate(mods(text));
+
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'exact');
+  assert.equal(result.statCount, 7);
+  assert.equal(result.matchedStatCount, 7);
+  assert.equal(result.ignoredMods.length, 0);
+  assert.equal(result.totalModLines, 7);
+  assert.equal(result.stats.find((stat) => stat.statId === 'desecrated.stat_phys').raw, '65% увеличение физического урона');
+  assert.equal(result.stats.find((stat) => stat.statId === 'explicit.stat_accuracy_local').raw, '+51 к меткости');
+  const sent = provider.calls.search[0].payload.query;
+  assert.equal(sent.type, 'Изогнутый клинок');
+  assert.equal(sent.stats[0].type, 'and');
+  assert.equal(sent.stats[0].filters.length, 7);
+  const filters = Object.fromEntries(sent.stats[0].filters.map((filter) => [filter.id, filter.value]));
+  assert.deepEqual(filters['explicit.stat_lightning'], { min: 3.5 });
+  assert.deepEqual(filters['explicit.stat_cold'], { min: 14 });
+  assert.deepEqual(filters['desecrated.stat_phys'], { min: 55 });
+  assert.deepEqual(filters['explicit.stat_crit'], { min: 38 });
+  assert.deepEqual(filters['explicit.stat_accuracy_local'], { min: 43 });
+  assert.deepEqual(filters['explicit.stat_dex'], { min: 7 });
+  assert.deepEqual(filters['explicit.stat_light_radius'], { min: 12 });
+  assert.equal(filters['explicit.stat_phys'], undefined, 'очернённый мод не должен подменяться обычным explicit');
 });
 
 test('предмет без модов оценивается по базе без stats-группы', async () => {

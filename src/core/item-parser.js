@@ -156,9 +156,18 @@ function parseItemText(rawText) {
   const allLines = [...header, ...bodyLines.filter((line) => line && !SEPARATOR.test(line))];
   const modLines = [];
   sections.forEach((section, sectionIndex) => {
+    let pendingMeta = null;
     for (const line of section) {
+      // Расширенное копирование PoE 2 добавляет перед модом служебную
+      // строку вида "{ Префикс ... }" или "{ Очернённое Префикс ... }".
+      // Она не является модом, но помогает определить домен следующей строки.
+      if (/^\{.*\}$/.test(line)) {
+        pendingMeta = line;
+        continue;
+      }
       if (isPropertyLine(line)) continue;
-      modLines.push({ text: line, sectionIndex });
+      modLines.push({ text: line, sectionIndex, meta: pendingMeta });
+      pendingMeta = null;
     }
   });
   const lastModSectionIndex = modLines.reduce((last, line) => Math.max(last, line.sectionIndex), -1);

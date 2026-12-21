@@ -29,13 +29,44 @@ const DOMAIN_TAGS = new Map([
 const DOMAIN_PRIORITY = ['explicit', 'implicit', 'rune', 'fractured', 'crafted', 'desecrated', 'enchant', 'sanctum'];
 const LOCAL_MARKER = /\((?:local|на предмете)\)/i;
 const TRAILING_DOMAIN_TAG = /\s*\((implicit|rune|augment|fractured|desecrated|crafted|enchant|pseudo|sanctum)\)\s*$/i;
+const ROLL_RANGE = /\s*\(\s*[+\-−]?\d+(?:[.,]\d+)?\s*(?:[-–—−]|\.\.|…)\s*[+\-−]?\d+(?:[.,]\d+)?\s*%?\s*\)/g;
+
+/**
+ * Расширенное описание предмета в PoE 2 показывает диапазон ролла прямо
+ * в строке мода: "Добавляет от 1 до 6(6-10) урона от молнии" или
+ * "65(65-84)% увеличение физического урона". Для сопоставления со
+ * справочником Trade2 и отправки фильтра нужен только фактический ролл.
+ */
+function stripRollRanges(value) {
+  return String(value ?? '').replace(ROLL_RANGE, '');
+}
+
+/**
+ * Домен мода из служебной строки расширенного копирования:
+ * "{ Очернённое Префикс ... }", "{ Desecrated Prefix ... }" и т. п.
+ */
+function domainHintFromMetadata(raw) {
+  const text = String(raw ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/ё/g, 'е');
+  if (!text) return null;
+  if (/desecrat|очерн|оскверн/.test(text)) return 'desecrated';
+  if (/fractur|раскол|закрепл/.test(text)) return 'fractured';
+  if (/crafted|создан|ремесл/.test(text)) return 'crafted';
+  if (/enchant|зачар/.test(text)) return 'enchant';
+  if (/rune|augment|рун/.test(text)) return 'rune';
+  if (/implicit|неявн/.test(text)) return 'implicit';
+  if (/prefix|suffix|префикс|суффикс/.test(text)) return 'explicit';
+  return null;
+}
 
 /**
  * Приводит строку стата или шаблон Trade2 к сравнимому виду:
  * числа и знаки перед ними заменяются на #, регистр и пунктуация — нормализуются.
  */
 function normalizeStatText(value) {
-  let text = String(value ?? '')
+  let text = stripRollRanges(String(value ?? ''))
     .normalize('NFKC')
     .replace(/\u00A0/g, ' ')
     .replace(/\r?\n/g, ' ');
@@ -70,11 +101,13 @@ function parseDomainTag(rawLine) {
   let text = cleanLine(rawLine);
   const tags = [];
   for (let i = 0; i < 3; i++) {
+    text = stripRollRanges(text).trim();
     const match = TRAILING_DOMAIN_TAG.exec(text);
     if (!match) break;
     tags.unshift(match[1].toLowerCase());
     text = text.slice(0, match.index).trim();
   }
+  text = stripRollRanges(text).trim();
   const explicitDomain =
     [...tags]
       .reverse()
@@ -277,6 +310,8 @@ function buildItemCatalog(payload) {
 module.exports = {
   DOMAIN_TAGS,
   DOMAIN_PRIORITY,
+  stripRollRanges,
+  domainHintFromMetadata,
   normalizeStatText,
   normalizeCoreStatText,
   parseDomainTag,

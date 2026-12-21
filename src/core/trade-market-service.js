@@ -4,7 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { createPoeTradeProvider, TRADE_BASE, TRADE_RU_BASE } = require('./providers/poe-trade');
-const { buildStatCatalog, buildItemCatalog, extractModNumbers, parseDomainTag, DOMAIN_PRIORITY } = require('./trade-stats');
+const {
+  buildStatCatalog,
+  buildItemCatalog,
+  extractModNumbers,
+  parseDomainTag,
+  domainHintFromMetadata,
+  DOMAIN_PRIORITY,
+} = require('./trade-stats');
 
 const META_TTL_MS = 24 * 60 * 60 * 1000;
 const MARKETABLE_RARITIES = new Set(['rare', 'magic', 'normal']);
@@ -81,24 +88,27 @@ function mapItemStats(item, statCatalog, itemCategory) {
     const raw = line.text.trim();
     if (!raw) continue;
     const tag = parseDomainTag(raw);
-    const preferredDomains = tag.domainHint
-      ? [tag.domainHint, ...DOMAIN_PRIORITY]
+    const displayRaw = tag.text || raw;
+    const domainHint = tag.domainHint || domainHintFromMetadata(line.meta);
+    const preferredDomains = domainHint
+      ? [domainHint, ...DOMAIN_PRIORITY]
       : line.isLastSection === false
         ? ['implicit', 'rune', 'enchant', 'fractured', 'desecrated', 'crafted', 'explicit']
         : DOMAIN_PRIORITY;
     const matched = statCatalog.matchLine(raw, {
       itemCategory,
       itemClass: item.itemClass || '',
+      domainHint,
       preferredDomains,
     });
     if (!matched) {
-      ignored.push(raw);
+      ignored.push(displayRaw);
       continue;
     }
     const numbers = extractModNumbers(raw);
     const { value, average } = statFilterForNumbers(numbers);
     const entry = {
-      raw,
+      raw: displayRaw,
       statId: matched.id,
       group: matched.group,
       template: matched.text,
@@ -310,13 +320,25 @@ class TradeMarketService {
       },
     ];
     if (n >= 2) {
-      const relaxed = Math.max(1, Math.min(n - 1, Math.ceil(n * 0.6)));
+      const strict = Math.max(1, Math.min(n - 1, Math.ceil(n * 0.6)));
       attempts.push({
         mode: 'similar',
         groupType: 'count',
-        minMatched: relaxed,
+        minMatched: strict,
         filters: mapped.map(toFilter),
       });
+      // У редких предметов с 6–7 модами строгий порог 60% может не найти
+      // ни одного аналога. Второй, более широкий порог всё ещё учитывает
+      // статы, но не позволяет уйти в оценку только по базе.
+      const broad = Math.max(1, Math.min(n - 1, Math.ceil(n * 0.35)));
+      if (broad < strict) {
+        attempts.push({
+          mode: 'similar',
+          groupType: 'count',
+          minMatched: broad,
+          filters: mapped.map(toFilter),
+        });
+      }
     }
     attempts.push({ mode: 'base', groupType: 'and', minMatched: 0, filters: [] });
     return attempts;

@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const {
   normalizeStatText,
   normalizeCoreStatText,
+  stripRollRanges,
+  domainHintFromMetadata,
   parseDomainTag,
   extractModNumbers,
   buildStatCatalog,
@@ -103,6 +105,33 @@ test('normalizeStatText сравнивает шаблоны, знаки, чис�
   assert.equal(normalizeStatText('Дарует 5 маны за каждого убитого врага'), 'дарует # маны за каждого убитого врага');
   assert.equal(normalizeCoreStatText('# to maximum Energy Shield (Local)'), '# to maximum energy shield');
   assert.equal(normalizeCoreStatText('# к максимуму энергетического щита (На предмете)'), '# к максимуму энергетического щита');
+});
+
+test('stripRollRanges убирает диапазоны роллов расширенного копирования PoE 2', () => {
+  assert.equal(
+    stripRollRanges('Добавляет от 13(9-13) до 21(14-22) урона от холода'),
+    'Добавляет от 13 до 21 урона от холода'
+  );
+  assert.equal(stripRollRanges('65(65-84)% увеличение физического урона'), '65% увеличение физического урона');
+  assert.equal(stripRollRanges('+51(41-60) к меткости'), '+51 к меткости');
+  assert.equal(stripRollRanges('Adds 1 to 6(6-10) Lightning Damage'), 'Adds 1 to 6 Lightning Damage');
+  assert.equal(stripRollRanges('15% увеличение радиуса обзора'), '15% увеличение радиуса обзора');
+  assert.equal(normalizeStatText('Добавляет от 13(9-13) до 21(14-22) урона от холода'), normalizeStatText('Добавляет от # до # урона от холода'));
+  assert.equal(normalizeStatText('65(65-84)% увеличение физического урона'), normalizeStatText('65% увеличение физического урона'));
+  assert.deepEqual(extractModNumbers('Добавляет от 13(9-13) до 21(14-22) урона от холода'), [13, 21]);
+  assert.deepEqual(extractModNumbers('+51(41-60) к меткости'), [51]);
+});
+
+test('domainHintFromMetadata распознаёт домен из служебной строки расширенного копирования', () => {
+  assert.equal(domainHintFromMetadata('{ Очернённое Префикс "Гнетущий" (Уровень: 6) — Урон, Физический, Атака }'), 'desecrated');
+  assert.equal(domainHintFromMetadata('{ Desecrated Prefix "X" (Tier: 1) — Damage }'), 'desecrated');
+  assert.equal(domainHintFromMetadata('{ Fractured Suffix "Y" (Tier: 2) }'), 'fractured');
+  assert.equal(domainHintFromMetadata('{ Crafted Prefix "Z" }'), 'crafted');
+  assert.equal(domainHintFromMetadata('{ Enchanted Suffix }'), 'enchant');
+  assert.equal(domainHintFromMetadata('{ Rune Prefix }'), 'rune');
+  assert.equal(domainHintFromMetadata('{ Префикс "Покалывающий" (Уровень: 10) — Урон }'), 'explicit');
+  assert.equal(domainHintFromMetadata('{ Суффикс "мангуста" (Уровень: 8) — Характеристика }'), 'explicit');
+  assert.equal(domainHintFromMetadata('обычная строка'), null);
 });
 
 test('parseDomainTag снимает доменные пометки расширенного копирования', () => {
@@ -216,4 +245,29 @@ test('парсер сохраняет структурированные стр�
     ['Adds 7 to 11 Cold Damage', '170% increased Physical Damage']
   );
   assert.ok(parsed.item.modLines.every((line) => line.isLastSection === true));
+});
+
+test('парсер расширенного копирования прикрепляет метаданные к моду и не считает их модами', () => {
+  const parsed = parseItemText(
+    [
+      'Класс предмета: Двуручные мечи',
+      'Редкость: Редкий',
+      'Вихревой свежеватель',
+      'Изогнутый клинок',
+      '--------',
+      'Уровень предмета: 55',
+      '--------',
+      '{ Префикс "Покалывающий" (Уровень: 10) — Урон, Стихийный, Молния, Атака }',
+      'Добавляет от 1 до 6(6-10) урона от молнии',
+      '{ Очернённое Префикс "Гнетущий" (Уровень: 6) — Урон, Физический, Атака }',
+      '65(65-84)% увеличение физического урона',
+      '{ Суффикс "мангуста" (Уровень: 8) — Характеристика }',
+      '+7(5-8) к ловкости',
+    ].join('\n')
+  );
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.item.modLines.length, 3);
+  assert.equal(parsed.item.modLines[1].text, '65(65-84)% увеличение физического урона');
+  assert.match(parsed.item.modLines[1].meta, /Очернённое/);
+  assert.equal(parsed.item.modLines[2].meta, '{ Суффикс "мангуста" (Уровень: 8) — Характеристика }');
 });
