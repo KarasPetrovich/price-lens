@@ -1,0 +1,88 @@
+{
+  "name": "poe2-price-lens",
+  "productName": "Price Lens",
+  "version": "1.2.0",
+  "description": "Price Lens — оверлей цен Path of Exile 2, советник билда и автоматический PoB2-оптимизатор персонажа",
+  "main": "src/main/main.js",
+  "author": "Price Lens",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KarasPetrovich/price-lens.git"
+  },
+  "homepage": "https://github.com/KarasPetrovich/price-lens#readme",
+  "bugs": {
+    "url": "https://github.com/KarasPetrovich/price-lens/issues"
+  },
+  "scripts": {
+    "start": "electron .",
+    "postinstall": "node scripts/ensure-electron.js",
+    "test": "node --test tests/*.test.js",
+    "icons": "node scripts/make-icons.js",
+    "pack": "electron-builder --win --dir",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "sharp": "0.35.6"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.3.7",
+    "koffi": "3.5.1"
+  },
+  "build": {
+    "appId": "ru.pricelens.poe2",
+    "productName": "Price Lens",
+    "copyright": "Copyright © 2026 Price Lens",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "PriceLens-${version}-${arch}-portable.${ext}"
+    },
+    "portable": {
+      "requestExecutionLevel": "user"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Price Lens",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "PriceLens-Setup-${version}.${ext}"
+    }
+  }
+}

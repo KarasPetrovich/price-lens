@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>Price Lens — цены Path of Exile 2</title>
+    <link rel="stylesheet" href="dashboard.css" />
+    <link rel="stylesheet" href="advisor.css" />
+    <link rel="stylesheet" href="optimizer.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand-lockup">
+          <img src="../../assets/icon.png" width="46" height="46" alt="" class="brand-icon" />
+          <div>
+            <div class="brand-title">Price Lens</div>
+            <div class="brand-subtitle">цены Path of Exile 2</div>
+          </div>
+        </div>
+
+        <div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>
+        <nav class="nav" aria-label="Разделы Price Lens">
+          <button class="nav-item is-active" type="button" data-view="overview">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5M6 10v9h12v-9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Обзор</span>
+          </button>
+          <button class="nav-item" type="button" data-view="search">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.6"/><path d="m15.6 15.6 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M10.8 7.8v6M7.8 10.8h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span>Поиск цен</span>
+          </button>
+          <button class="nav-item" type="button" data-view="advisor">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8 14.6 9.4 21.2 12l-6.6 2.6L12 21.2l-2.6-6.6L2.8 12l6.6-2.6L12 2.8Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="m18.4 3.4.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9Z" fill="currentColor" fill-opacity=".75"/></svg>
+            <span>Советник билда</span>
+          </button>
+          <button class="nav-item" type="button" data-view="optimizer">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8.2" r="3.3" stroke="currentColor" stroke-width="1.55"/><path d="M5.4 19.3c.4-3.5 2.8-5.5 6.6-5.5s6.2 2 6.6 5.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><path d="M18.9 4.1v3.2M17.3 5.7h3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span>Мой герой</span>
+          </button>
+          <button class="nav-item" type="button" data-view="history">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.3" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.4V12l3.1 1.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>История</span>
+            <span class="nav-badge" id="history-count" hidden>0</span>
+          </button>
+          <button class="nav-item" type="button" data-view="settings">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h8m4 0h4M4 17h2m4 0h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="14" cy="7" r="2.2" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="17" r="2.2" stroke="currentColor" stroke-width="1.6"/></svg>
+            <span>Настройки</span>
+          </button>
+        </nav>
+
+        <div class="side-spacer"></div>
+
+        <div class="side-status">
+          <div class="side-status-title">СОСТОЯНИЕ</div>
+          <div class="status-line">
+            <span class="status-dot" id="side-game-dot"></span>
+            <span id="side-game-label">Проверяем игру…</span>
+          </div>
+          <div class="status-meta"><span>Оверлей</span><b id="side-overlay-status">Готов</b></div>
+          <div class="status-meta"><span>Лига</span><b id="side-league" class="ellipsis">—</b></div>
+          <div class="status-meta"><span>Данные</span><b id="side-updated">—</b></div>
+        </div>
+
+        <div class="side-footnote">This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</div>
+      </aside>
+
+      <main class="main" id="main-scroll">
+        <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+        <!-- ───────────────────────── ОБЗОР ───────────────────────── -->
+        <section class="view is-active" id="view-overview" data-view-panel="overview">
+          <div class="hero-grid">
+            <div class="hero-copy">
+              <div class="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</div>
+              <h1 class="hero-title">Цены — <em>прямо в игре.</em></h1>
+              <p class="hero-lead">
+                Price Lens показывает актуальную рыночную стоимость предмета поверх Path of Exile 2.
+                Наведите курсор, нажмите одну клавишу — и карточка с ценой появится рядом с предметом.
+              </p>
+
+              <div class="hotkey-panel">
+                <div class="hotkey-orbit" aria-hidden="true"><span></span></div>
+                <div class="hotkey-copy">
+                  <div class="hotkey-kicker">ПРОВЕРИТЬ ПРЕДМЕТ</div>
+                  <div class="hotkey-row">
+                    <span class="hotkey-combo" id="hero-hotkey">Ctrl + D</span>
+                    <span class="mode-chip" id="hero-mode-chip">Автокопирование</span>
+                  </div>
+                  <p class="hotkey-hint" id="hero-hint">Наведите курсор на предмет в игре и нажмите сочетание — Price Lens отправит одно Ctrl+C и покажет цену.</p>
+                </div>
+              </div>
+
+              <div class="hero-actions">
+                <button class="btn btn-primary" id="btn-check-clipboard" type="button">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="5" width="12" height="15" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M9 5.2V4.3c0-.7.5-1.3 1.2-1.3h3.6c.7 0 1.2.6 1.2 1.3v.9M9 11h6M9 15h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <span>Проверить буфер обмена</span>
+                </button>
+                <button class="btn btn-secondary" type="button" data-goto="settings">
+                  Настроить оверлей
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13M13 7l5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+
+              <div class="trust-note">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5 19 6v5.2c0 4.3-2.8 7.5-7 9.3-4.2-1.8-7-5-7-9.3V6l7-2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m9 12 2.1 2.1L15.2 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Без чтения памяти игры и без внедрения в процесс. Только буфер обмена — один раз по вашему нажатию.</span>
+              </div>
+            </div>
+
+            <div class="preview-column">
+              <div class="preview-heading">
+                <span>ТАК ВЫГЛЯДИТ КАРТОЧКА</span>
+                <span class="preview-live"><i></i>актуальные данные</span>
+              </div>
+              <div class="preview-stage" id="overview-preview">
+                <div class="preview-placeholder">Загружаем котировки…</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-label">ИСТОЧНИК</div>
+              <div class="stat-value-row"><span class="stat-value" id="stat-source">poe.ninja</span><span class="status-badge" id="stat-mode">Загрузка</span></div>
+              <div class="stat-note" id="stat-source-note">Публичная экономика PoE 2</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">В ПРАЙС-ЛИСТЕ</div>
+              <div class="stat-value-row"><span class="stat-value" id="stat-items">—</span><span class="stat-unit">позиций</span></div>
+              <div class="stat-note" id="stat-groups">—</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">ТЕКУЩАЯ ЛИГА</div>
+              <div class="stat-value-row"><span class="stat-value stat-value-league" id="stat-league">—</span></div>
+              <div class="stat-note" id="stat-league-note">Можно сменить в настройках</div>
+            </div>
+            <div class="stat-card stat-card-action">
+              <div class="stat-label">ОБНОВЛЕНИЕ</div>
+              <div class="stat-value-row"><span class="stat-value stat-value-time" id="stat-updated">—</span></div>
+              <button class="refresh-link" type="button" data-action="refresh" id="btn-overview-refresh">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.2 8.6A8 8 0 1 0 20 13M19.5 4.2v4.8h-4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Обновить цены</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="steps-grid">
+            <div class="step-card">
+              <div class="step-number">01</div>
+              <div><div class="step-title">Наведите курсор</div><p>на предмет в инвентаре, сундуке, торговле или на земле.</p></div>
+            </div>
+            <div class="step-card">
+              <div class="step-number">02</div>
+              <div><div class="step-title">Нажмите <span class="inline-key" id="step-hotkey">Ctrl + D</span></div><p>Price Lens получит описание предмета и найдёт его в локальном индексе цен.</p></div>
+            </div>
+            <div class="step-card">
+              <div class="step-number">03</div>
+              <div><div class="step-title">Смотрите цену</div><p>основная стоимость, эквиваленты, тренд за 7 дней и ликвидность.</p></div>
+            </div>
+          </div>
+
+          <div class="market-strip" id="market-strip" hidden>
+            <div class="market-strip-head">
+              <div>
+                <div class="eyebrow">ОРИЕНТИРЫ РЫНКА</div>
+                <h2 class="section-title-sm">Популярные позиции сейчас</h2>
+              </div>
+              <button class="text-link" type="button" data-goto="search">Весь прайс-лист <span>→</span></button>
+            </div>
+            <div class="market-cards" id="market-cards"></div>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── ПОИСК ───────────────────────── -->
+        <section class="view" id="view-search" data-view-panel="search">
+          <div class="page-head">
+            <div>
+              <div class="eyebrow">ПРАЙС-ЛИСТ</div>
+              <h1 class="page-title">Поиск цен</h1>
+              <p class="page-lead">Русское или английское название, часть слова, база предмета — поиск идёт локально по уже загруженным котировкам.</p>
+            </div>
+          </div>
+
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.6"/><path d="m15.6 15.6 4.3 4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <input id="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="Например: Божественная сфера, Divine Orb, Ingenuity…" aria-label="Поиск предмета по названию" />
+            <button class="search-clear" id="search-clear" type="button" aria-label="Очистить поиск" hidden>×</button>
+          </div>
+          <div class="quick-row" id="search-quick"></div>
+
+          <div class="search-layout">
+            <div class="results-panel">
+              <div class="panel-head"><span id="search-count">Популярные предметы</span><span class="panel-head-note" id="search-mode">локальный индекс</span></div>
+              <div class="results-list" id="search-results"></div>
+            </div>
+            <div class="detail-panel" id="search-detail"></div>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── СОВЕТНИК БИЛДА ───────────────────────── -->
+        <section class="view" id="view-advisor" data-view-panel="advisor">
+          <div class="page-head page-head-row advisor-page-head">
+            <div>
+              <div class="eyebrow">ПРАКТИЧЕСКИЕ ПОДСКАЗКИ</div>
+              <h1 class="page-title">Советник билда</h1>
+              <p class="page-lead">Что усиливать сейчас, какие характеристики важны для выбранного архетипа и на что смотреть в снаряжении. Это ориентиры, а не симулятор урона: итоговые решения сверяйте с Path of Building.</p>
+            </div>
+            <div class="advisor-disclaimer-chip">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5 19 6v5.2c0 4.3-2.8 7.5-7 9.3-4.2-1.8-7-5-7-9.3V6l7-2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 8v4.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="15.2" r=".9" fill="currentColor"/></svg>
+              <span>Гайды 1.0 · обновлено 20.12.2026</span>
+            </div>
+          </div>
+          <div id="advisor-app" class="advisor-app" aria-live="polite">
+            <div class="advisor-loading">
+              <div class="lens-spinner"></div>
+              <div><b>Загружаем советник…</b><span>Подключаем базу знаний и актуальные цены</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── МОЙ ГЕРОЙ / ОПТИМИЗАТОР ───────────────────────── -->
+        <section class="view" id="view-optimizer" data-view-panel="optimizer">
+          <div class="page-head page-head-row optimizer-page-head">
+            <div>
+              <div class="eyebrow">ЖИВАЯ ДИАГНОСТИКА ПЕРСОНАЖА</div>
+              <h1 class="page-title">Мой герой</h1>
+              <p class="page-lead">Импортируйте персонажа из Path of Building 2 — оптимизатор разберёт реальные статы, камни и экипировку, найдёт узкие места и проранжирует, что делать дальше. Подключённый файл PoB отслеживается: после сохранения сборки рекомендации пересчитываются автоматически.</p>
+            </div>
+            <div class="optimizer-live-chip" id="optimizer-live-chip">
+              <i></i><span>PoB2 · ожидание импорта</span>
+            </div>
+          </div>
+          <div id="optimizer-app" class="optimizer-app" aria-live="polite">
+            <div class="advisor-loading">
+              <div class="lens-spinner"></div>
+              <div><b>Загружаем оптимизатор…</b><span>Проверяем сохранённый импорт персонажа</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ───────────────────────── ИСТОРИЯ ───────────────────────── -->
+        <section class="view" id="view-history" data-view-panel="history">
+          <div class="page-head page-head-row">
+            <div>
+              <div class="eyebrow">ЖУРНАЛ ПРОВЕРОК</div>
+              <h1 class="page-title">История цен</h1>
+              <p class="page-lead">Последние карточки, которые показывал оверлей. Сохраняются только название, цена и время — без текста предметов и модов.</p>
+            </div>
+            <button class="btn btn-danger-ghost" id="btn-clear-history" type="button" hidden>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M9 7V4.8h6V7M7.2 7l.8 12h8l.8-12M10 10.8v5M14 10.8v5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Очистить историю
+            </button>
+          </div>
+          <div id="history-content"></div>
+        </section>
+
+        <!-- ───────────────────────── НАСТРОЙКИ ───────────────────────── -->
+        <section class="view" id="view-settings" data-view-panel="settings">
+          <div class="page-head page-head-row">
+            <div>
+              <div class="eyebrow">КОНФИГУРАЦИЯ</div>
+              <h1 class="page-title">Настройки</h1>
+              <p class="page-lead">Изменения применяются сразу и сохраняются автоматически.</p>
+            </div>
+            <div class="save-indicator" id="save-indicator"><i></i><span>Сохранено</span></div>
+          </div>
+
+          <div class="settings-grid">
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <div class="settings-icon">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 18.5V9.2c0-1 .8-1.8 1.8-1.8h3.1l1.8-2.2h5.4c1 0 1.8.8 1.8 1.8v2.3M4 18.5h8.2M14.5 18.5H20M4 18.5v-3h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="16.5" cy="14.8" r="2.8" stroke="currentColor" stroke-width="1.5"/></svg>
+                </div>
+                <div><h2>Лига и данные</h2><p>Откуда берутся цены и для какой лиги считается стоимость.</p></div>
+              </div>
+
+              <div class="field">
+                <label for="set-league">Лига</label>
+                <div class="select-wrap"><select id="set-league" data-setting="league"></select></div>
+                <div class="field-hint" id="league-effective">—</div>
+              </div>
+
+              <div class="data-health">
+                <div class="data-health-top">
+                  <div><span class="health-dot" id="settings-health-dot"></span><b id="settings-health-label">Проверяем источник…</b></div>
+                  <span class="health-counter" id="settings-groups">0 / 0 категорий</span>
+                </div>
+                <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="settings-progress-fill"></div></div>
+                <div class="data-health-note" id="settings-health-note">—</div>
+              </div>
+
+              <div class="settings-actions">
+                <button class="btn btn-secondary btn-sm" type="button" data-action="refresh" id="btn-settings-refresh">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19.2 8.6A8 8 0 1 0 20 13M19.5 4.2v4.8h-4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span>Обновить цены сейчас</span>
+                </button>
+                <button class="text-link text-link-quiet" type="button" data-goto="search">Открыть прайс-лист <span>→</span></button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <div class="settings-icon">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M7.2 10h3.1M7.2 13.8h5.4M15.8 10.2l1.4 1.4 1.7-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div><h2>Проверка цен</h2><p>Как оверлей получает описание предмета по нажатию клавиши.</p></div>
+              </div>
+
+              <div class="field">
+                <label for="set-hotkey">Горячая клавиша</label>
+                <div class="select-wrap"><select id="set-hotkey" data-setting="hotkey"></select></div>
+                <div class="field-hint field-hint-warning" id="hotkey-warning" hidden></div>
+              </div>
+
+              <div class="field">
+                <div class="field-label">Способ получения предмета</div>
+                <div class="choice-stack">
+                  <label class="choice-card">
+                    <input type="radio" name="captureMode" value="auto" data-setting="captureMode" />
+                    <span class="choice-radio" aria-hidden="true"></span>
+                    <span class="choice-copy"><b>Автокопирование <em>рекомендуется</em></b><span>Нажмите клавишу, наведя курсор на предмет в игре. Price Lens отправит в игру одно Ctrl+C и один раз прочитает буфер обмена.</span></span>
+                  </label>
+                  <label class="choice-card">
+                    <input type="radio" name="captureMode" value="clipboard" data-setting="captureMode" />
+                    <span class="choice-radio" aria-hidden="true"></span>
+                    <span class="choice-copy"><b>Только чтение буфера</b><span>Сначала скопируйте предмет в игре через Ctrl+C, затем нажмите горячую клавишу. Запасной вариант, если автоматическое копирование не срабатывает.</span></span>
+                  </label>
+                </div>
+              </div>
+              <div class="info-callout">
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.5"/><path d="M12 10.5v5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="7.8" r=".95" fill="currentColor"/></svg>
+                <span>Буфер обмена читается только по ручному нажатию клавиши или кнопки. Фоновая слежка за ним не ведётся.</span>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <div class="settings-icon">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.8" y="5" width="16.4" height="11.5" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 19.5h8M12 16.5v3M7.2 9.1h5M7.2 11.8h2.7M15.5 9.1h1.3v4.3h-1.3z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div><h2>Внешний вид карточки</h2><p>Размер, прозрачность и количество деталей в оверлее.</p></div>
+              </div>
+
+              <div class="field-two">
+                <div class="field">
+                  <label for="set-position">Положение на экране</label>
+                  <div class="select-wrap"><select id="set-position" data-setting="position"></select></div>
+                </div>
+                <div class="field">
+                  <label for="set-scale">Масштаб</label>
+                  <div class="select-wrap"><select id="set-scale" data-setting="overlayScale"></select></div>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="set-delay">Скрывать карточку</label>
+                <div class="select-wrap"><select id="set-delay" data-setting="hideDelaySeconds"></select></div>
+              </div>
+
+              <div class="field">
+                <div class="range-head"><label for="set-opacity">Непрозрачность</label><output id="opacity-output" for="set-opacity">97%</output></div>
+                <input class="range" id="set-opacity" type="range" min="78" max="100" step="1" data-setting="opacity" />
+                <div class="range-ends"><span>78% · виден фон</span><span>100% · максимум</span></div>
+              </div>
+
+              <div class="toggle-list">
+                <label class="toggle-row"><span><b>Тренд за 7 дней</b><small>Показывать изменение цены рядом с суммой.</small></span><span class="switch"><input type="checkbox" data-setting="showTrend" /><i></i></span></label>
+                <label class="toggle-row"><span><b>Эквиваленты в других валютах</b><small>Exalted и Chaos рядом с основной ценой.</small></span><span class="switch"><input type="checkbox" data-setting="showSecondary" /><i></i></span></label>
+                <label class="toggle-row"><span><b>Ликвидность и оборот</b><small>Число предложений для уникальных предметов.</small></span><span class="switch"><input type="checkbox" data-setting="showLiquidity" /><i></i></span></label>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <div class="settings-icon">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.8 19 6.2v5c0 4.2-2.7 7.3-7 9-4.3-1.7-7-4.8-7-9v-5l7-2.4Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m9 12 2.1 2.1L15.2 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div><h2>Поведение и система</h2><p>Когда показывать оверлей и как запускать приложение.</p></div>
+              </div>
+
+              <div class="toggle-list">
+                <label class="toggle-row"><span><b>Только когда активна игра</b><small>Карточка автоматически исчезнет, если переключиться в другое окно.</small></span><span class="switch"><input type="checkbox" data-setting="onlyInGame" /><i></i></span></label>
+                <label class="toggle-row"><span><b>Запускать вместе с Windows</b><small id="login-hint">Price Lens будет ждать в системном трее.</small></span><span class="switch"><input type="checkbox" id="set-launch" data-setting="launchAtLogin" /><i></i></span></label>
+              </div>
+
+              <div class="tray-callout">
+                <div class="tray-callout-icon">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2.4" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 8h17M7 6h.01M9.8 6h.01M7 11.5h4M7 15h6.2M15.8 12h1.7v4h-1.7z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div><b>Панель живёт в системном трее</b><span>Закрытие окна скрывает его, оверлей продолжает работать. Полный выход — через меню иконки в трее или кнопку ниже.</span></div>
+                <button class="btn btn-ghost btn-sm" id="btn-quit-app" type="button">Выход</button>
+              </div>
+
+              <div class="about-row">
+                <div><span class="about-label">ВЕРСИЯ</span><b id="about-version">1.0.0</b></div>
+                <div><span class="about-label">ИСТОЧНИК ЦЕН</span><button class="text-link text-link-sm" type="button" id="btn-open-source">poe.ninja <span>↗</span></button></div>
+                <div><span class="about-label">ГОРЯЧАЯ КЛАВИША</span><b id="about-hotkey">Ctrl + D</b></div>
+              </div>
+            </div>
+
+            <div class="disclaimer-card">
+              <div class="disclaimer-mark">PL</div>
+              <div>
+                <b>Price Lens — независимый любительский инструмент.</b>
+                <span>This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Path of Exile 2 является торговой маркой Grinding Gear Games. Цены носят справочный характер и не являются публичной офертой.</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div class="modal-backdrop" id="confirm-modal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <div class="modal-icon">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M9 7V4.8h6V7M7.2 7l.8 12h8l.8-12M10 10.8v5M14 10.8v5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h2 id="confirm-title">Очистить историю проверок?</h2>
+        <p>Все сохранённые карточки исчезнут с этого компьютера. Настройки и кеш цен останутся на месте.</p>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" id="modal-cancel" type="button">Отмена</button>
+          <button class="btn btn-danger" id="modal-confirm" type="button">Очистить</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="dashboard.js"></script>
+    <script src="advisor.js"></script>
+    <script src="optimizer.js"></script>
+  </body>
+</html>

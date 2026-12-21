@@ -1,0 +1,517 @@
+'use strict';
+
+(() => {
+  const stage = document.getElementById('stage');
+  if (!stage || !window.priceLens) return;
+
+  const RARITY_COLORS = {
+    unique: '#e7a15d',
+    rare: '#f2dc7c',
+    magic: '#9da7ff',
+    normal: '#d0d3dc',
+    currency: '#e7c78b',
+    gem: '#67d8c5',
+    relic: '#e3a46a',
+    'divination card': '#b6c8e6',
+    unknown: '#d2c5ad',
+  };
+
+  const BRAND_MARK =
+    '<svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="9" stroke="#e7bd79" stroke-width="1.5"/>' +
+    '<path d="M12 5.2 17 11.6 15.3 16.4 12 18.9 8.7 16.4 7 11.6Z" fill="url(#plg)"/>' +
+    '<path d="M12 5.2 12 11.7 7 11.6Zm0 0 5 6.4-5 .1Z" fill="#fff2cb" fill-opacity=".42"/>' +
+    '<path d="M12 5.2 17 11.6 15.3 16.4 12 18.9 8.7 16.4 7 11.6Z" stroke="#ffe6af" stroke-width=".8" stroke-linejoin="round"/>' +
+    '<defs><linearGradient id="plg" x1="7" y1="5" x2="17" y2="19" gradientUnits="userSpaceOnUse">' +
+    '<stop stop-color="#ffe7b0"/><stop offset=".55" stop-color="#dca858"/><stop offset="1" stop-color="#a66e36"/>' +
+    '</linearGradient></defs></svg>';
+
+  const FALLBACK_ART =
+    '<svg class="art-fallback" viewBox="0 0 48 48" fill="none" aria-hidden="true">' +
+    '<path d="M24 5 41 20 34 36 24 43 14 36 7 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+    '<path d="M24 5v19M7 20l17 4 17-4M24 24l10 12M24 24 14 36" stroke="currentColor" stroke-width="1" stroke-opacity=".5"/>' +
+    '<circle cx="20.5" cy="15.5" r="1.7" fill="currentColor" fill-opacity=".75"/></svg>';
+
+  const UNPRICED_ART =
+    '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="8.6" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3.1 2.8"/>' +
+    '<path d="M9 9.3c.2-1.6 1.4-2.6 3.1-2.6 1.8 0 3 1.1 3 2.6 0 2-2.3 2.2-3 3.7v.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>' +
+    '<circle cx="12" cy="16.5" r="1.05" fill="currentColor"/></svg>';
+
+  const WARN_ICON =
+    '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.9 14.5 13.4H1.5L8 1.9Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 6v3.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".75" fill="currentColor"/></svg>';
+
+  const TREND_UP = '<svg viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M4 .8 7.4 6.8H.6L4 .8Z" fill="currentColor"/></svg>';
+  const TREND_DOWN = '<svg viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M4 7.2.6 1.2h6.8L4 7.2Z" fill="currentColor"/></svg>';
+  const TREND_FLAT = '<svg viewBox="0 0 8 8" fill="none" aria-hidden="true"><path d="M.8 4h6.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+  let currentState = null;
+  let leaveTimeout = null;
+
+  function esc(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function numberFormat(maximumFractionDigits) {
+    return new Intl.NumberFormat('ru-RU', { maximumFractionDigits, minimumFractionDigits: 0 });
+  }
+
+  function formatNumber(value, mode = 'main') {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '—';
+    if (n === 0) return '0';
+    if (n > 0 && n < 0.000001) return '<0,000001';
+    let digits;
+    if (mode === 'main') {
+      if (n >= 100) digits = n % 1 === 0 ? 0 : 1;
+      else if (n >= 10) digits = 2;
+      else if (n >= 1) digits = 2;
+      else if (n >= 0.1) digits = 3;
+      else if (n >= 0.01) digits = 4;
+      else digits = 6;
+    } else if (mode === 'volume') {
+      if (n >= 1000) digits = 0;
+      else if (n >= 100) digits = 1;
+      else if (n >= 1) digits = 2;
+      else if (n >= 0.01) digits = 3;
+      else digits = 5;
+    } else {
+      if (n >= 1000) digits = 0;
+      else if (n >= 100) digits = 1;
+      else if (n >= 1) digits = 2;
+      else if (n >= 0.01) digits = 4;
+      else digits = 6;
+    }
+    return numberFormat(digits).format(n);
+  }
+
+  function formatInteger(value) {
+    return numberFormat(0).format(Number(value) || 0);
+  }
+
+  function formatSignedPercent(value) {
+    const n = Number(value);
+    const sign = n > 0 ? '+' : n < 0 ? '−' : '';
+    return `${sign}${numberFormat(Math.abs(n) >= 1000 ? 0 : 1).format(Math.abs(n))}%`;
+  }
+
+  function plural(n, one, few, many) {
+    const mod10 = Math.abs(n) % 10;
+    const mod100 = Math.abs(n) % 100;
+    if (mod10 === 1 && mod100 !== 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+    return many;
+  }
+
+  function rarityColor(rarity) {
+    return RARITY_COLORS[rarity] || RARITY_COLORS.unknown;
+  }
+
+  function timeAgo(iso) {
+    const time = Date.parse(iso || '');
+    if (!Number.isFinite(time)) return '';
+    const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
+    if (seconds < 45) return 'обновлено только что';
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) return `обновлено ${minutes} ${plural(minutes, 'минуту', 'минуты', 'минут')} назад`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `обновлено ${hours} ${plural(hours, 'час', 'часа', 'часов')} назад`;
+    const date = new Date(time);
+    const days = Math.floor(hours / 72);
+    if (days >= 1) return `обновлено ${days} ${plural(days, 'день', 'дня', 'дней')} назад`;
+    return `обновлено ${date.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })}`;
+  }
+
+  function topbar(state, compact = false) {
+    const league = state.source?.league || '';
+    return (
+      '<header class="topbar">' +
+      '<div class="brand">' + BRAND_MARK + '<span class="brand-name">Price Lens</span></div>' +
+      (!compact && league ? `<span class="league-tag" title="${esc(league)}">${esc(league)}</span>` : '') +
+      '<span class="game-chip game-chip-right"><span class="dot"></span>PoE 2</span>' +
+      '</header>'
+    );
+  }
+
+  function itemBlock(state) {
+    const item = state.item || {};
+    const quote = state.quote || null;
+    const rarity = item.rarity || 'unknown';
+    const label = item.rarityLabelRu || 'Предмет';
+    const color = rarityColor(rarity);
+    const icon = quote && /^https:\/\//i.test(quote.icon || '') ? quote.icon : '';
+    const badges = [];
+    badges.push(`<span class="badge rarity">${esc(label)}</span>`);
+    if (item.itemClass) badges.push(`<span class="badge">${esc(item.itemClass)}</span>`);
+    if (Number.isFinite(item.itemLevel)) badges.push(`<span class="badge">Уровень ${esc(item.itemLevel)}</span>`);
+    if (item.corrupted) badges.push('<span class="badge danger">Осквернён</span>');
+    const showBase =
+      item.baseType &&
+      String(item.baseType).trim().toLowerCase() !== String(item.name || '').trim().toLowerCase();
+    return (
+      `<div class="item" data-rarity="${esc(rarity)}">` +
+      '<div class="item-art">' +
+      (icon ? `<img src="${esc(icon)}" alt="" draggable="false" referrerpolicy="no-referrer" />` : '') +
+      FALLBACK_ART +
+      '</div>' +
+      '<div class="item-head">' +
+      `<h1 class="item-name">${esc(item.name || 'Предмет')}</h1>` +
+      (showBase ? `<div class="item-base">${esc(item.baseType)}</div>` : '') +
+      `<div class="badges">${badges.join('')}</div>` +
+      '</div>' +
+      '</div>' +
+      `<span data-rarity-color="${esc(color)}" hidden></span>`
+    );
+  }
+
+  function sourceInfoHtml(source) {
+    const mode = source.mode || 'live';
+    const freshClass = mode === 'live' ? '' : 'cache';
+    const updated = timeAgo(source.updatedAt);
+    const modeLabel = mode === 'degraded' ? ' · часть данных из кеша' : mode === 'cache' ? ' · кеш' : '';
+    return `<span class="live-dot ${freshClass}"></span><b>poe.ninja</b>${updated ? ` · ${esc(updated)}` : ''}${esc(modeLabel)}`;
+  }
+
+  function footer(state, hintText = 'ещё раз') {
+    const hotkey = state.settings?.hotkeyLabel || 'Ctrl + D';
+    return (
+      '<footer class="footer">' +
+      `<span class="source-info">${sourceInfoHtml(state.source || {})}</span>` +
+      `<span class="footer-hint"><kbd>${esc(hotkey)}</kbd> ${esc(hintText)}</span>` +
+      '</footer>'
+    );
+  }
+
+  function chooseMainCurrency(quote) {
+    const name = String(quote.name || '').toLowerCase();
+    if (name === 'divine orb' && Number.isFinite(quote.divineValue)) return 'divine';
+    if (name === 'exalted orb' && Number.isFinite(quote.exaltedValue)) return 'exalted';
+    if (name === 'chaos orb' && Number.isFinite(quote.chaosValue)) return 'chaos';
+    if (Number.isFinite(quote.divineValue) && quote.divineValue >= 0.5) return 'divine';
+    if (Number.isFinite(quote.exaltedValue) && quote.exaltedValue > 0) return 'exalted';
+    if (Number.isFinite(quote.chaosValue) && quote.chaosValue > 0) return 'chaos';
+    return 'divine';
+  }
+
+  function currencyValue(quote, currency) {
+    if (currency === 'divine') return quote.divineValue;
+    if (currency === 'exalted') return quote.exaltedValue;
+    return quote.chaosValue;
+  }
+
+  function currencyLabel(currency) {
+    return currency === 'divine' ? 'Divine' : currency === 'exalted' ? 'Exalted' : 'Chaos';
+  }
+
+  function equivalents(quote, mainCurrency) {
+    const order = ['divine', 'exalted', 'chaos'].filter((currency) => currency !== mainCurrency);
+    return order
+      .map((currency) => {
+        const value = currencyValue(quote, currency);
+        if (!Number.isFinite(value)) return '';
+        return (
+          '<span class="equiv-chip">' +
+          `<i class="equiv-dot ${currency}"></i>` +
+          `<span class="amount-mini">${esc(formatNumber(value, 'mini'))}</span>` +
+          `<span class="currency-mini">${esc(currencyLabel(currency))}</span>` +
+          '</span>'
+        );
+      })
+      .join('');
+  }
+
+  function trendHtml(trend) {
+    if (trend == null || !Number.isFinite(Number(trend))) return '';
+    const value = Number(trend);
+    const cls = value > 0.05 ? 'up' : value < -0.05 ? 'down' : 'flat';
+    const icon = cls === 'up' ? TREND_UP : cls === 'down' ? TREND_DOWN : TREND_FLAT;
+    return `<span class="trend ${cls}" title="Изменение цены за семь дней">${icon}${esc(formatSignedPercent(value))}<span class="period">7д</span></span>`;
+  }
+
+  function liquidity(quote) {
+    if (quote.kind === 'unique') {
+      const count = Number.isFinite(quote.listingCount) ? Math.max(0, quote.listingCount) : 0;
+      let level = 0;
+      let label = 'Нет активных предложений';
+      if (count >= 100) {
+        level = 3;
+        label = 'Высокая ликвидность';
+      } else if (count >= 20) {
+        level = 2;
+        label = 'Средняя ликвидность';
+      } else if (count > 0) {
+        level = 1;
+        label = 'Низкая ликвидность';
+      }
+      const detail = count > 0 ? ` · ${formatInteger(count)} ${plural(count, 'предложение', 'предложения', 'предложений')}` : '';
+      return { level, html: `<b>${esc(label)}</b><span class="liq-detail">${esc(detail)}</span>` };
+    }
+    const volume = Number(quote.volume);
+    if (!Number.isFinite(volume)) return null;
+    const level = volume >= 1000 ? 3 : volume >= 10 ? 2 : volume > 0 ? 1 : 0;
+    return {
+      level,
+      html: `<b>Оборот: ${esc(formatNumber(volume, 'volume'))} Divine</b>`,
+    };
+  }
+
+  function resultCard(state) {
+    const quote = state.quote;
+    const settings = state.settings || {};
+    const rarity = state.item?.rarity || 'unknown';
+    const color = rarityColor(rarity);
+    let html = '<article class="card">';
+    html += topbar(state);
+    html += itemBlock(state);
+    html += '<div class="ornament"></div>';
+    html += '<section class="price-block">';
+    if (state.found && quote) {
+      const mainCurrency = chooseMainCurrency(quote);
+      const mainValue = currencyValue(quote, mainCurrency);
+      const formatted = formatNumber(mainValue, 'main');
+      const sizeClass = formatted.length > 14 ? ' small' : formatted.length > 9 ? ' medium' : '';
+      html += '<div class="price-topline"><span class="eyebrow">Рыночная цена</span>';
+      if (settings.showTrend !== false) html += trendHtml(quote.trend);
+      html += '</div>';
+      html +=
+        '<div class="hero-price">' +
+        `<span class="amount${sizeClass}">${esc(formatted)}</span>` +
+        `<span class="unit"><i class="unit-orb ${mainCurrency}"></i>${esc(currencyLabel(mainCurrency))}</span>` +
+        '</div>';
+      if (settings.showSecondary !== false) {
+        const eq = equivalents(quote, mainCurrency);
+        if (eq) html += `<div class="equivalents"><span class="equiv-label">ТАКЖЕ</span>${eq}</div>`;
+      }
+      const info = settings.showLiquidity !== false ? liquidity(quote) : null;
+      html += '<div class="data-row">';
+      if (info) {
+        html +=
+          '<span class="liquidity">' +
+          `<span class="liq-bars" data-level="${info.level}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+          `<span class="liq-text">${info.html}</span>` +
+          '</span>';
+      }
+      html += `<span class="category-tag">${esc(quote.categoryLabel || 'Предмет')}</span>`;
+      html += '</div>';
+    } else {
+      const copy = unpricedCopy(state);
+      html +=
+        '<div class="unpriced">' +
+        `<span class="unpriced-icon">${UNPRICED_ART}</span>` +
+        '<div class="unpriced-copy">' +
+        `<h2 class="unpriced-title">${esc(copy.title)}</h2>` +
+        `<p class="unpriced-text">${esc(copy.text)}</p>` +
+        (copy.hint ? `<p class="unpriced-text">${esc(copy.hint)}</p>` : '') +
+        '</div></div>';
+    }
+    html += '</section>';
+    if (state.found && state.variantUncertain) {
+      html +=
+        `<div class="notice">${WARN_ICON}<span>У этого уникального предмета есть варианты базы. Показана цена наиболее ликвидного из них — она может отличаться от вашего варианта.</span></div>`;
+    }
+    html += footer(state);
+    html += '</article>';
+    return { html, color };
+  }
+
+  function unpricedCopy(state) {
+    const item = state.item || {};
+    const rarity = item.rarity || 'unknown';
+    switch (state.reason) {
+      case 'unsupported_rarity': {
+        if (rarity === 'rare') {
+          return {
+            title: 'Цена зависит от модов',
+            text: 'Стоимость редкого предмета определяется сочетанием свойств, поэтому готовой рыночной цены для него нет. Одинаковые базы могут стоить совершенно по-разному.',
+            hint: 'Сравнить похожие предложения можно в торговле: панель Price Lens → История → кнопка «Торговля».',
+          };
+        }
+        if (rarity === 'magic') {
+          return {
+            title: 'Нет рыночной оценки',
+            text: 'Волшебные предметы почти не имеют отдельной рыночной цены: она зависит от базы и свойств. В агрегированных прайс-листах такие позиции не учитываются.',
+            hint: 'Если предмет выглядит ценным, проверьте его базу и свойства в торговле вручную.',
+          };
+        }
+        return {
+          title: 'Нет рыночной оценки',
+          text: 'Обычные предметы без уникальных свойств обычно не торгуются как самостоятельная позиция. Исключение — редкие базы, но и для них цена зависит от предложений.',
+          hint: 'Откройте торговый поиск в панели Price Lens → История, если хотите проверить базу.',
+        };
+      }
+      case 'unique_not_found':
+        return {
+          title: 'Уникальный предмет не найден',
+          text: 'В текущих прайс-листах выбранной лиги нет цены для этого уникального предмета. Возможно, он не участвует в торговле, относится к другой лиге или данные ещё не обновились.',
+          hint: 'Проверьте выбранную лигу в панели Price Lens и попробуйте обновить цены.',
+        };
+      case 'untranslated':
+        return {
+          title: 'Нужны английские названия',
+          text: 'Название предмета на русском не удалось сопоставить с прайс-листом: возможно, это новый предмет, которого ещё нет в таблице соответствий.',
+          hint: 'Включите в настройках игры показ названий предметов на английском и повторите проверку.',
+        };
+      default:
+        return {
+          title: 'Цена не найдена',
+          text: 'Предмет не найден среди позиций, по которым poe.ninja публикует рыночные цены. Вероятно, у него нет единой рыночной стоимости или он не участвует в торговле.',
+          hint: 'Можно проверить предмет в торговле через панель Price Lens → История.',
+        };
+    }
+  }
+
+  function errorCard(state) {
+    const hk = state.settings?.hotkeyLabel || state.hotkeyLabel || 'Ctrl + D';
+    const messages = {
+      NO_ITEM: {
+        title: 'Это не предмет из игры',
+        text: 'В буфере обмена нет описания предмета Path of Exile 2. Скопируйте предмет в игре или наведите на него курсор.',
+        hint: `Наведите курсор на предмет и нажмите <kbd>${esc(hk)}</kbd>`,
+      },
+      EMPTY: {
+        title: 'Буфер обмена пуст',
+        text: 'Сначала скопируйте предмет в игре, затем повторите проверку.',
+        hint: `Наведите курсор на предмет и нажмите <kbd>${esc(hk)}</kbd>`,
+      },
+      COPY_TIMEOUT: {
+        title: 'Игра не скопировала предмет',
+        text: 'Не удалось получить описание предмета. Убедитесь, что окно игры активно и курсор наведён на предмет в инвентаре, сундуке или на земле.',
+        hint: `Наведите курсор на предмет и повторите <kbd>${esc(hk)}</kbd>`,
+      },
+      OFFLINE: {
+        title: 'Цены ещё не загружены',
+        text: 'Сохранённых котировок пока нет, а связаться с poe.ninja не удалось. Проверьте подключение к интернету и попробуйте обновить цены в панели Price Lens.',
+        hint: '',
+      },
+      INTERNAL: {
+        title: 'Проверка не удалась',
+        text: 'Во время обработки предмета произошла ошибка. Попробуйте ещё раз; если она повторяется, перезапустите Price Lens.',
+        hint: '',
+      },
+    };
+    const message = messages[state.code] || messages.INTERNAL;
+    let html = '<article class="card compact">';
+    html += topbar(state, true);
+    html +=
+      '<div class="error-body">' +
+      '<div class="error-icon">!</div>' +
+      '<div>' +
+      `<h2 class="error-title">${esc(message.title)}</h2>` +
+      `<p class="error-text">${esc(message.text)}</p>` +
+      (message.hint ? `<div class="error-hint">${message.hint}</div>` : '') +
+      '</div></div>';
+    html += footer(state, 'повторить');
+    html += '</article>';
+    return { html, color: '#e5bc78' };
+  }
+
+  function loadingCard(state) {
+    let html = '<article class="card loading">';
+    html += topbar(state, true);
+    html +=
+      '<div class="loading-body">' +
+      '<div class="lens-spinner" aria-hidden="true"></div>' +
+      '<div><div class="loading-title">Считываем предмет</div>' +
+      '<div class="loading-sub">Текст предмета из буфера обмена</div></div>' +
+      '</div>';
+    html += '</article>';
+    return { html, color: '#e5bc78' };
+  }
+
+  function place(anchor, card, state) {
+    const scale = Number(state.settings?.overlayScale) || 1;
+    card.style.setProperty('--scale', String(scale));
+    const rect = card.getBoundingClientRect();
+    const width = rect.width;
+    const height = rect.height;
+    const viewport = state.viewport || { width: window.innerWidth, height: window.innerHeight };
+    const cursor = state.cursor || { x: 80, y: 80 };
+    const margin = 12;
+    const position = state.settings?.position || 'cursor';
+    let x;
+    let y;
+    if (position === 'right') {
+      x = viewport.width - width - 30;
+      y = Math.round(viewport.height * 0.5 - height * 0.52);
+    } else if (position === 'left') {
+      x = 30;
+      y = Math.round(viewport.height * 0.5 - height * 0.52);
+    } else {
+      const offsetX = 26;
+      const offsetY = 22;
+      x = cursor.x + offsetX;
+      y = cursor.y + offsetY;
+      if (x + width > viewport.width - margin) x = cursor.x - width - offsetX;
+      if (y + height > viewport.height - margin) y = cursor.y - height - offsetY;
+    }
+    x = Math.max(margin, Math.min(x, viewport.width - width - margin));
+    y = Math.max(margin, Math.min(y, viewport.height - height - margin));
+    anchor.style.left = `${Math.round(x)}px`;
+    anchor.style.top = `${Math.round(y)}px`;
+  }
+
+  function render(state) {
+    currentState = state;
+    if (leaveTimeout) {
+      clearTimeout(leaveTimeout);
+      leaveTimeout = null;
+    }
+    if (!state || state.kind === 'idle') {
+      const old = stage.querySelector('.card');
+      if (old) {
+        old.classList.add('is-leaving');
+        leaveTimeout = setTimeout(() => stage.replaceChildren(), 130);
+      } else {
+        stage.replaceChildren();
+      }
+      return;
+    }
+    if (!state.viewport) {
+      state.viewport = { width: window.innerWidth, height: window.innerHeight };
+    }
+    let built;
+    if (state.kind === 'loading') built = loadingCard(state);
+    else if (state.kind === 'error') built = errorCard(state);
+    else built = resultCard(state);
+
+    const anchor = document.createElement('div');
+    anchor.className = 'overlay-anchor';
+    anchor.innerHTML = built.html;
+    const card = anchor.querySelector('.card');
+    card.style.visibility = 'hidden';
+    card.style.setProperty('--rarity', built.color);
+    // Убираем служебный элемент с цветом редкости из DOM.
+    const helper = card.querySelector('[data-rarity-color]');
+    if (helper) helper.remove();
+    stage.replaceChildren(anchor);
+    place(anchor, card, state);
+
+    const image = card.querySelector('.item-art img');
+    if (image) {
+      image.addEventListener('error', () => image.classList.add('is-broken'));
+      if (image.complete && image.naturalWidth === 0) image.classList.add('is-broken');
+    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!card.isConnected) return;
+        card.style.visibility = 'visible';
+        card.classList.add('is-visible');
+      });
+    });
+  }
+
+  window.priceLens.onOverlayState(render);
+
+  // Раз в полминуты обновляем только подпись «обновлено … назад»,
+  // не перерисовывая и не анимируя карточку заново.
+  setInterval(() => {
+    if (!currentState || currentState.kind === 'idle' || currentState.kind === 'loading') return;
+    const info = stage.querySelector('.source-info');
+    if (info) info.innerHTML = sourceInfoHtml(currentState.source || {});
+  }, 30000);
+})();
