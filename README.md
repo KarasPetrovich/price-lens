@@ -4,7 +4,7 @@
 
 Приложение работает с официальным русским и английским текстом предметов из буфера обмена. Цены валют и уникальных предметов берутся из публичной экономики [poe.ninja для PoE 2](https://poe.ninja/poe2/economy) и проверяются локально по уже загруженному индексу. Редкие, волшебные и обычные предметы оцениваются по вашему нажатию через официальный Trade2 API с учётом распознанных статов. В версии **1.3.1** добавлена рыночная оценка по статам и поддержка расширенного описания предметов PoE 2 (диапазоны роллов и домены вроде `desecrated`), в **1.2.0** — **«Мой герой»**: автоматический оптимизатор импортированного персонажа Path of Building 2 с диагностикой реальных статов, ранжированными следующими шагами и автоматическим пересчётом при сохранении PoB-файла.
 
-![Price Lens — обзор панели](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/dashboard.png)
+![Price Lens — обзор панели](https://pomf2.lain.la/f/khftf3t0.png)
 
 ## Возможности
 
@@ -25,9 +25,11 @@
 
 | Уникальный предмет (русский клиент) | Руна: цена в Exalted | Редкий предмет: оценка по статам |
 | --- | --- | --- |
-| ![Уникальный предмет](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/overlay-unique-ru.png) | ![Руна](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/overlay-rune-ru.png) | ![Редкий предмет](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/overlay-rare-ru.png) |
+| ![Уникальный предмет](https://pomf2.lain.la/f/dodh3374.png) | ![Руна](https://pomf2.lain.la/f/80fypi00.png) | ![Редкий предмет](https://pomf2.lain.la/f/dx9zzd0t.png) |
 
 Цены и тренды на скриншотах зафиксированы на момент проверки 20–21.12.2026 и не являются офертой. Карточка редкого пояса получена из реального запроса к официальной торговле: 82 предложения, изучено 20.
+
+Исходные PNG лежат в [docs/screenshots](docs/screenshots). В README они подключены через публичное зеркало, чтобы отображаться, даже когда GitHub ограничивает анонимный доступ к репозиторию.
 
 ## Установка и запуск
 
@@ -95,7 +97,7 @@
 
 Раздел **«Советник билда»** помогает выбрать, что усиливать следующим шагом, и не переплачивать за апгрейды. Это не «кнопка оптимального героя» и не симулятор DPS, а структурированные практические подсказки: они зависят от выбранного архетипа, текущего уровня, цели и бюджета, но не считывают характеристики вашего персонажа из игры.
 
-![Советник билда — Poisonburst Arrow](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/advisor-poisonburst.png)
+![Советник билда — Poisonburst Arrow](https://pomf2.lain.la/f/2m1hibjr.png)
 
 ### Что внутри
 
@@ -130,7 +132,7 @@
 
 Раздел **«Мой герой»** — следующий шаг после универсального советника. Здесь приложение работает не с предположениями, а с вашей реальной сборкой из **Path of Building 2 для PoE 2**: характеристиками, основным навыком, поддержками, деревом и экипировкой.
 
-![Мой герой — диагностика импортированного персонажа](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/optimizer.png)
+![Мой герой — диагностика импортированного персонажа](https://pomf2.lain.la/f/idcnpxz5.png)
 
 ### Как это работает
 
@@ -170,7 +172,7 @@
 
 Дополнительно выводятся **пройденные проверки** — то, что уже в порядке и не требует валюты в первую очередь. Например, на тестовой сборке Amazon 97 уровня оптимизатор подтвердил капы стихий 75/75/75%, хаос 21%, достаточные атрибуты, 100% попаданий, Ice Shot 20 уровня с пятью поддержками и высокий EHP, но выделил критический отрицательный свободный Spirit и недостаточное устойчивое восстановление маны.
 
-![Ранжированные следующие шаги и пройденные проверки](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/optimizer-steps.png)
+![Ранжированные следующие шаги и пройденные проверки](https://pomf2.lain.la/f/j15a7085.png)
 
 ### Динамика: видно, что дал апгрейд
 
@@ -183,7 +185,7 @@
 
 Такой цикл позволяет менять одну вещь в PoB, сохранять файл и сразу видеть, что выросло, а что просело — до покупки предмета в игре.
 
-![Динамика после второго импорта: DPS и пул выросли, огонь просел на 5 п.п.](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/optimizer-delta.png)
+![Динамика после второго импорта: DPS и пул выросли, огонь просел на 5 п.п.](https://pomf2.lain.la/f/08imd0fj.png)
 
 ### Профиль оптимизации и цены
 
@@ -274,11 +276,11 @@ Price Lens спроектирован в рамках [правил GGG для �
 
 | Поиск по русскому названию | Прайс-лист по запросу «сфера» |
 | --- | --- |
-| ![Поиск](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/search.png) | ![Поиск по прайс-листу](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/search-prices.png) |
+| ![Поиск](https://pomf2.lain.la/f/8zx507r6.png) | ![Поиск по прайс-листу](https://pomf2.lain.la/f/83sktafg.png) |
 
 | Настройки | История |
 | --- | --- |
-| ![Настройки](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/settings.png) | ![История](https://github.com/KarasPetrovich/price-lens/raw/main/docs/screenshots/history.png) |
+| ![Настройки](https://pomf2.lain.la/f/mmhikf41.png) | ![История](https://pomf2.lain.la/f/60gw7v3u.png) |
 
 ## Разработка
 
