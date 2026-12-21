@@ -2383,6 +2383,12 @@ label:has(input:focus-visible) {
   color: #7e869a;
 }
 
+.history-trend.market {
+  color: #b9a27b;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
 .history-trade {
   flex-shrink: 0;
   display: inline-flex;

@@ -4,6 +4,20 @@ const { cleanLine, containsCyrillic } = require('./text');
 
 const MAX_ITEM_TEXT_LENGTH = 60000;
 const SEPARATOR = /^\s*-{6,}\s*$/;
+const STATUS_LINE =
+  /^(?:corrupted|оскверн[её]нн(?:ый|ая|ое)|осквернено|fractured item|split|mirrored|unidentified|identified|раздел[её]нный предмет|отраж[её]нный предмет|неопознанный)$/i;
+
+/**
+ * Служебные строки блока свойств и требований всегда имеют вид "Метка: ..."
+ * (Quality, Physical Damage, Level, Sockets, Note и т. п.). Строки модов
+ * в буфере игры, как правило, двоеточий не содержат.
+ */
+function isPropertyLine(line) {
+  if (!line) return true;
+  if (STATUS_LINE.test(line)) return true;
+  if (/:$/.test(line)) return true;
+  return /^[A-Za-zА-Яа-яЁё][^:]{0,48}:\s+\S/.test(line);
+}
 
 // Метки, которые игра пишет в буфер обмена. Английский клиент — основной,
 // русский поддержан для официальной локализации PoE 2.
@@ -140,6 +154,14 @@ function parseItemText(rawText) {
   }
   if (current.length) sections.push(current);
   const allLines = [...header, ...bodyLines.filter((line) => line && !SEPARATOR.test(line))];
+  const modLines = [];
+  sections.forEach((section, sectionIndex) => {
+    for (const line of section) {
+      if (isPropertyLine(line)) continue;
+      modLines.push({ text: line, sectionIndex });
+    }
+  });
+  const lastModSectionIndex = modLines.reduce((last, line) => Math.max(last, line.sectionIndex), -1);
 
   const itemLevelMatch = firstMatch(allLines, HEADER_LABELS.itemLevel);
   const qualityMatch = firstMatch(allLines, HEADER_LABELS.quality);
@@ -196,6 +218,10 @@ function parseItemText(rawText) {
       corrupted,
       sectionsCount: sections.length,
       mods: sections.slice(1).flat().filter((line) => !/^(?:requirements|требуется)\s*:/i.test(line)),
+      modLines: modLines.map((line) => ({
+        ...line,
+        isLastSection: line.sectionIndex === lastModSectionIndex,
+      })),
     },
   };
 }

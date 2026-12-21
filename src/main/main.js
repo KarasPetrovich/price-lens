@@ -21,6 +21,7 @@ const { HistoryStore } = require('./history-store');
 const { AdvisorStore } = require('./advisor-store');
 const { OptimizerService } = require('./optimizer-service');
 const { PriceService } = require('../core/price-service');
+const { TradeMarketService } = require('../core/trade-market-service');
 const { getAdvisorCatalog, PROFILES } = require('../core/build-advisor');
 const { BuildMetaService } = require('../core/build-meta');
 const { parseItemText } = require('../core/item-parser');
@@ -67,6 +68,7 @@ function main() {
   let buildMeta = null;
   let optimizer = null;
   let priceService = null;
+  let tradeMarket = null;
   let dashboardWindow = null;
   let overlayWindow = null;
   let tray = null;
@@ -163,6 +165,58 @@ function main() {
       corrupted: Boolean(quote.corrupted),
       detailsId: quote.detailsId || '',
       fetchedAt: quoteTimestamp(quote),
+    };
+  }
+
+  function clientMarket(market) {
+    if (!market) return null;
+    return {
+      found: Boolean(market.found),
+      reason: market.reason || null,
+      message: market.message || '',
+      retryAfterMs: market.retryAfterMs || null,
+      notice: market.notice || '',
+      warning: market.warning || '',
+      source: market.source || 'pathofexile.com/trade2',
+      league: market.league || null,
+      language: market.language || 'en',
+      mode: market.mode || null,
+      rarity: market.rarity || null,
+      baseType: market.baseType || '',
+      tradeType: market.tradeType || '',
+      icon: market.icon || '',
+      divineValue: market.divineValue ?? null,
+      exaltedValue: market.exaltedValue ?? null,
+      chaosValue: market.chaosValue ?? null,
+      primaryValue: market.primaryValue ?? null,
+      lowDivineValue: market.lowDivineValue ?? null,
+      highDivineValue: market.highDivineValue ?? null,
+      lowExaltedValue: market.lowExaltedValue ?? null,
+      highExaltedValue: market.highExaltedValue ?? null,
+      lowChaosValue: market.lowChaosValue ?? null,
+      highChaosValue: market.highChaosValue ?? null,
+      rates: market.rates || null,
+      sampleCount: market.sampleCount ?? 0,
+      fetchedCount: market.fetchedCount ?? 0,
+      totalListings: market.totalListings ?? 0,
+      statCount: market.statCount ?? 0,
+      matchedStatCount: market.matchedStatCount ?? 0,
+      minMatched: market.minMatched ?? 0,
+      totalModLines: market.totalModLines ?? 0,
+      stats: Array.isArray(market.stats)
+        ? market.stats.map(({ raw, statId, template, value, group }) => ({ raw, statId, template, value, group }))
+        : [],
+      ignoredMods: Array.isArray(market.ignoredMods) ? market.ignoredMods.slice(0, 16) : [],
+      tradeUrl: market.tradeUrl || '',
+      fetchedAt: market.fetchedAt || null,
+      tracking: market.tracking
+        ? {
+            previousDivineValue: market.tracking.previousDivineValue ?? null,
+            previousAt: market.tracking.previousAt || null,
+            deltaPercent: market.tracking.deltaPercent ?? null,
+            observations: market.tracking.observations ?? 0,
+          }
+        : null,
     };
   }
 
@@ -278,7 +332,10 @@ function main() {
       const url = new URL(rawUrl);
       const allowed =
         (url.protocol === 'https:' &&
-          (url.hostname === 'poe.ninja' || url.hostname === 'www.pathofexile.com' || url.hostname === 'pathofexile.com'));
+          (url.hostname === 'poe.ninja' ||
+            url.hostname === 'www.pathofexile.com' ||
+            url.hostname === 'pathofexile.com' ||
+            url.hostname === 'ru.pathofexile.com'));
       if (allowed) shell.openExternal(url.toString());
     } catch {
       /* некорректный URL игнорируется */
@@ -385,17 +442,22 @@ function main() {
   }
 
   async function showOverlayState(state, { cursor, viewport }) {
+    const fallbackSource = {
+      name: 'poe.ninja',
+      league: priceService?.league || null,
+      updatedAt: state.quote?.fetchedAt || priceService?.snapshot?.updatedAt || null,
+      mode: priceService?.getStatus().mode || 'empty',
+    };
+    const source = {
+      ...fallbackSource,
+      ...(state.source && typeof state.source === 'object' ? state.source : {}),
+    };
     overlayState = {
       ...state,
       cursor,
       viewport,
       settings: overlaySettings(),
-      source: {
-        name: 'poe.ninja',
-        league: priceService?.league || null,
-        updatedAt: state.quote?.fetchedAt || priceService?.snapshot?.updatedAt || null,
-        mode: priceService?.getStatus().mode || 'empty',
-      },
+      source,
     };
     try {
       await overlayReady;
@@ -422,7 +484,9 @@ function main() {
 
   // ─────────────────────────── цены и история ───────────────────────────
 
-  function pickHistoryEntry(item, result) {
+  function pickHistoryEntry(item, result, market = null) {
+    const found = Boolean(result?.found || market?.found);
+    const marketEntry = market ? clientMarket(market) : null;
     return {
       id: crypto.randomUUID(),
       at: new Date().toISOString(),
@@ -436,10 +500,11 @@ function main() {
         itemLevel: item.itemLevel,
         corrupted: item.corrupted,
       },
-      found: Boolean(result.found),
-      canonicalName: result.quote?.name || result.englishName || null,
-      reason: result.found ? null : result.reason,
-      quote: result.found ? clientQuote(result.quote) : null,
+      found,
+      canonicalName: result?.quote?.name || marketEntry?.tradeType || result?.englishName || null,
+      reason: found ? null : marketEntry?.reason || result?.reason || null,
+      quote: result?.found ? clientQuote(result.quote) : null,
+      market: marketEntry,
       variantUncertain: Boolean(result.variantUncertain),
     };
   }
@@ -460,12 +525,64 @@ function main() {
         log('auto refresh before lookup failed', String(error));
       }
     }
-    if (priceService.index.quotes.length === 0) {
+    const marketableRarity = ['rare', 'magic', 'normal'].includes(item.rarity);
+    if (priceService.index.quotes.length === 0 && !marketableRarity) {
       await showOverlayState({ kind: 'error', code: 'OFFLINE', item }, geometry);
       scheduleHide(8);
       return { ok: false, code: 'OFFLINE' };
     }
     let result = priceService.lookup(item);
+    if (!result.found && result.reason === 'unsupported_rarity' && marketableRarity && tradeMarket) {
+      await showOverlayState(
+        {
+          kind: 'loading',
+          title: 'Оцениваем по рынку',
+          subtitle: 'Сверяем статы с предложениями официальной торговли',
+        },
+        geometry
+      );
+      const market = await tradeMarket.estimate(item, { league: priceService.league || undefined });
+      const marketEntry = clientMarket(market);
+      const state = {
+        kind: 'result',
+        found: Boolean(market.found),
+        item,
+        quote: null,
+        market: marketEntry,
+        reason: market.found ? null : market.reason || 'market_error',
+        match: null,
+        variantUncertain: false,
+        alternatives: [],
+        rates: { ...priceService.index.rates },
+        source: {
+          name: 'pathofexile.com/trade2',
+          league: priceService.league || null,
+          updatedAt: market.fetchedAt || null,
+          mode: market.found ? 'live' : 'empty',
+        },
+      };
+      await showOverlayState(state, geometry);
+      const entry = pickHistoryEntry(item, result, market);
+      history.add(entry);
+      broadcast('history:changed', history.getAll());
+      lastCheck = { item, result, market };
+      scheduleHide(Number(settings.get('hideDelaySeconds')) || 0);
+      log(
+        'market check',
+        item.name,
+        '=>',
+        market.found
+          ? `${market.mode} ${market.divineValue} divine, sample ${market.sampleCount}/${market.totalListings}, stats ${market.matchedStatCount}/${market.statCount}`
+          : market.reason
+      );
+      return {
+        ok: true,
+        found: Boolean(market.found),
+        reason: state.reason,
+        entry,
+        market: marketEntry,
+      };
+    }
     // Если категория с этим предметом ещё не догрузилась, но индекс уже
     // непустой, повторная проверка после фонового обновления не требуется:
     // пользователь может просто нажать горячую клавишу ещё раз.
@@ -555,6 +672,26 @@ function main() {
     const league = priceService?.league || 'Standard';
     const base = `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(league)}`;
     const query = { status: { option: 'online' } };
+    const safeMarketUrl = (value) => {
+      if (typeof value !== 'string') return null;
+      try {
+        const url = new URL(value);
+        if (
+          url.protocol === 'https:' &&
+          ['www.pathofexile.com', 'ru.pathofexile.com'].includes(url.hostname) &&
+          url.pathname.startsWith('/trade2/search/poe2/')
+        ) {
+          return url.toString();
+        }
+      } catch {
+        /* некорректная ссылка игнорируется */
+      }
+      return null;
+    };
+    if (arg && typeof arg === 'object') {
+      const direct = safeMarketUrl(arg.marketUrl) || safeMarketUrl(arg.history?.marketUrl);
+      if (direct) return direct;
+    }
     if (arg && typeof arg === 'object' && typeof arg.searchQuery === 'string') {
       const value = arg.searchQuery.trim().slice(0, 100);
       if (!value) return base;
@@ -602,7 +739,11 @@ function main() {
       return base;
     }
     if (lastCheck) {
-      const { item, result } = lastCheck;
+      const { item, result, market } = lastCheck;
+      if (market?.tradeUrl) {
+        const direct = safeMarketUrl(market.tradeUrl);
+        if (direct) return direct;
+      }
       if (result?.found && result.quote) {
         if (result.quote.kind === 'unique') {
           query.name = result.quote.name;
@@ -939,6 +1080,11 @@ function main() {
     optimizer.on('watch-error', (info) => log('optimizer file watch error', info.message));
     priceService = new PriceService({ dataDir: path.join(userData, 'cache') });
     priceService.on('status', handlePriceStatus);
+    tradeMarket = new TradeMarketService({
+      dataDir: path.join(userData, 'market'),
+      priceService,
+      getLeague: () => priceService?.league || 'Standard',
+    });
 
     createOverlayWindow();
     createDashboardWindow(!process.argv.includes('--hidden'));

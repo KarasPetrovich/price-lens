@@ -1,0 +1,491 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { TradeMarketService, quantile, statFilterForNumbers } = require('../src/core/trade-market-service');
+const { ProviderError } = require('../src/core/providers/poe-ninja');
+const { parseItemText } = require('../src/core/item-parser');
+
+const STATS_EN = {
+  result: [
+    {
+      id: 'explicit',
+      entries: [
+        { id: 'explicit.stat_cold', text: 'Adds # to # Cold Damage', type: 'explicit' },
+        { id: 'explicit.stat_life', text: '# to maximum Life', type: 'explicit' },
+        { id: 'explicit.stat_fire_res', text: '#% to Fire Resistance', type: 'explicit' },
+        { id: 'explicit.stat_speed', text: '#% increased Attack Speed', type: 'explicit' },
+      ],
+    },
+  ],
+};
+
+const STATS_RU = {
+  result: [
+    {
+      id: 'explicit',
+      entries: [{ id: 'explicit.stat_life', text: '# к максимуму здоровья', type: 'explicit' }],
+    },
+  ],
+};
+
+const ITEMS_EN = {
+  result: [{ id: 'weapon', entries: [{ type: 'Test Bow' }] }],
+};
+
+const ITEMS_RU = {
+  result: [{ id: 'weapon', entries: [{ type: 'Звенящий посох' }] }],
+};
+
+const RARE_TEXT = [
+  'Item Class: Bows',
+  'Rarity: Rare',
+  'Storm Song',
+  'Test Bow',
+  '--------',
+  'Requirements:',
+  'Level: 60',
+  '--------',
+  'Item Level: 80',
+  '--------',
+  'Adds 7 to 11 Cold Damage',
+  '+80 to maximum Life',
+  '+30% to Fire Resistance',
+  '25% increased Attack Speed',
+].join('\n');
+
+const HASHES_ALL = {
+  explicit: [
+    ['explicit.stat_cold', [0]],
+    ['explicit.stat_life', [1]],
+    ['explicit.stat_fire_res', [2]],
+    ['explicit.stat_speed', [3]],
+  ],
+};
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'price-lens-market-test-'));
+}
+
+function makePriceService() {
+  return {
+    index: {
+      exchangeByApiId: new Map([
+        ['divine', { primaryValue: 1 }],
+        ['exalted', { primaryValue: 0.01 }],
+        ['chaos', { primaryValue: 0.02 }],
+      ]),
+      rates: { exalted: 100, chaos: 50 },
+    },
+  };
+}
+
+function listingRow({ id, price, currency, seller, hashes, icon }) {
+  return {
+    id,
+    listing: {
+      price: { amount: price, currency },
+      account: { name: seller || id },
+    },
+    item: {
+      icon: icon || `https://web.poecdn.com/${id}.png`,
+      extended: hashes ? { hashes } : undefined,
+      explicitMods: hashes
+        ? Object.entries(hashes).flatMap(([domain, entries]) =>
+            entries.map(([hash]) => ({ hash: `stat.${hash}`, domain }))
+          )
+        : [],
+    },
+  };
+}
+
+function makeProvider({ search, fetch, statsEn = STATS_EN, statsRu = STATS_RU, itemsEn = ITEMS_EN, itemsRu = ITEMS_RU } = {}) {
+  const calls = { stats: [], items: [], search: [], fetch: [] };
+  return {
+    calls,
+    async fetchStats(lang) {
+      calls.stats.push(lang);
+      return lang === 'ru' ? statsRu : statsEn;
+    },
+    async fetchItems(lang) {
+      calls.items.push(lang);
+      return lang === 'ru' ? itemsRu : itemsEn;
+    },
+    async search(league, payload, lang) {
+      calls.search.push({ league, payload, lang });
+      return search({ league, payload, lang, index: calls.search.length });
+    },
+    async fetchListings(ids, queryId, lang) {
+      calls.fetch.push({ ids, queryId, lang });
+      return fetch({ ids, queryId, lang, index: calls.fetch.length });
+    },
+  };
+}
+
+function makeService(provider, extra = {}) {
+  return new TradeMarketService({
+    priceService: makePriceService(),
+    getLeague: () => 'Test League',
+    sampleSize: 20,
+    searchPauseMs: 0,
+    fetchPauseMs: 0,
+    ...extra,
+    provider,
+  });
+}
+
+function mods(text = RARE_TEXT) {
+  const parsed = parseItemText(text);
+  assert.equal(parsed.ok, true);
+  return parsed.item;
+}
+
+test('statFilterForNumbers и quantile считают пороги и квартили', () => {
+  assert.deepEqual(statFilterForNumbers([7, 11]), { value: { min: 9 }, average: 9 });
+  assert.deepEqual(statFilterForNumbers([70, 90]), { value: { min: 68 }, average: 80 });
+  assert.deepEqual(statFilterForNumbers([-5]), { value: { max: -5 }, average: 5 });
+  assert.deepEqual(statFilterForNumbers([]), { value: null, average: null });
+  assert.equal(quantile([1, 2, 3], 0.5), 2);
+  assert.equal(quantile([1, 3], 0.25), 1.5);
+  assert.equal(quantile([0.1, 0.3, 2], 0.75), 1.15);
+  assert.equal(quantile([], 0.5), null);
+});
+
+test('точный поиск учитывает статы, конвертирует валюты и считает медиану с диапазоном', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rows = [
+    listingRow({ id: 'a', price: 2, currency: 'divine', seller: 'A', hashes: HASHES_ALL }),
+    listingRow({ id: 'b', price: 30, currency: 'exalted', seller: 'B', hashes: HASHES_ALL }),
+    listingRow({ id: 'c', price: 5, currency: 'chaos', seller: 'C', hashes: HASHES_ALL }),
+  ];
+  const provider = makeProvider({
+    search: () => ({ id: 'query-1', total: 3, result: ['a', 'b', 'c'] }),
+    fetch: () => ({ result: rows }),
+  });
+  const service = makeService(provider, { dataDir: dir, historyPath: null });
+  const result = await service.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'exact');
+  assert.ok(Math.abs(result.divineValue - 0.3) < 1e-9);
+  assert.ok(Math.abs(result.lowDivineValue - 0.2) < 1e-9);
+  assert.ok(Math.abs(result.highDivineValue - 1.15) < 1e-9);
+  assert.ok(Math.abs(result.exaltedValue - 30) < 1e-9);
+  assert.ok(Math.abs(result.chaosValue - 15) < 1e-9);
+  assert.ok(Math.abs(result.lowExaltedValue - 20) < 1e-9);
+  assert.ok(Math.abs(result.highExaltedValue - 115) < 1e-9);
+  assert.equal(result.sampleCount, 3);
+  assert.equal(result.totalListings, 3);
+  assert.equal(result.statCount, 4);
+  assert.equal(result.matchedStatCount, 4);
+  assert.equal(result.ignoredMods.length, 0);
+  assert.equal(result.icon, 'https://web.poecdn.com/c.png', 'иконка берётся у самого дешёвого принятого предложения');
+  assert.equal(result.source, 'pathofexile.com/trade2');
+  assert.equal(result.language, 'en');
+  assert.ok(result.tradeUrl.startsWith('https://www.pathofexile.com/trade2/search/poe2/Test%20League?q='));
+
+  assert.deepEqual(provider.calls.stats, ['en']);
+  assert.deepEqual(provider.calls.items, ['en']);
+  assert.equal(provider.calls.search.length, 1);
+  assert.equal(provider.calls.fetch.length, 1);
+  const sent = provider.calls.search[0].payload;
+  assert.deepEqual(sent.sort, { price: 'asc' });
+  assert.equal(sent.query.type, 'Test Bow');
+  assert.equal(sent.query.status.option, 'online');
+  assert.equal(sent.query.filters.type_filters.filters.rarity.option, 'rare');
+  assert.equal(sent.query.filters.misc_filters.filters.corrupted.option, 'false');
+  assert.equal(sent.query.stats[0].type, 'and');
+  const filters = Object.fromEntries(sent.query.stats[0].filters.map((filter) => [filter.id, filter.value]));
+  assert.deepEqual(filters, {
+    'explicit.stat_cold': { min: 9 },
+    'explicit.stat_life': { min: 68 },
+    'explicit.stat_fire_res': { min: 25 },
+    'explicit.stat_speed': { min: 21 },
+  });
+  assert.ok(fs.existsSync(path.join(dir, 'trade-meta-en.json')));
+  assert.equal(service._meta.size, 1);
+});
+
+test('при нулевом точном результате используется count-группа и локальная проверка покрытия статов', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rows = [
+    listingRow({
+      id: 'a',
+      price: 1,
+      currency: 'divine',
+      hashes: { explicit: [['explicit.stat_cold', [0]], ['explicit.stat_life', [1]], ['explicit.stat_fire_res', [2]]] },
+    }),
+    listingRow({ id: 'b', price: 2, currency: 'divine', hashes: { explicit: [['explicit.stat_cold', [0]]] } }),
+    listingRow({ id: 'c', price: 3, currency: 'divine', hashes: HASHES_ALL }),
+  ];
+  const provider = makeProvider({
+    search: ({ payload }) => {
+      const group = payload.query.stats?.[0];
+      if (group?.type === 'and') return { id: 'none', total: 0, result: [] };
+      if (group?.type === 'count' && group.value.min === 3) return { id: 'similar', total: 5, result: ['a', 'b', 'c'] };
+      throw new Error('неожиданный запрос');
+    },
+    fetch: () => ({ result: rows }),
+  });
+  const service = makeService(provider, { dataDir: dir, historyPath: null });
+  const result = await service.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'similar');
+  assert.equal(result.minMatched, 3);
+  assert.equal(result.sampleCount, 2, 'предложение только с одним из четырёх статов отброшено');
+  assert.equal(result.totalListings, 5);
+  assert.equal(result.matchedStatCount, 4, 'среднее покрытие принятых предложений: (3 + 4) / 2 → 4');
+  assert.ok(Math.abs(result.divineValue - 2) < 1e-9);
+  assert.ok(Math.abs(result.lowDivineValue - 1.5) < 1e-9);
+  assert.ok(Math.abs(result.highDivineValue - 2.5) < 1e-9);
+  assert.match(result.notice, /не менее 3 из 4/);
+  assert.equal(provider.calls.search.length, 2);
+  assert.equal(provider.calls.search[0].payload.query.stats[0].type, 'and');
+  const relaxed = provider.calls.search[1].payload.query.stats[0];
+  assert.equal(relaxed.type, 'count');
+  assert.deepEqual(relaxed.value, { min: 3 });
+  assert.equal(relaxed.filters.length, 4);
+  assert.equal(provider.calls.fetch.length, 1);
+});
+
+test('если по статам ничего нет, выполняется честный fallback только по базе и редкости', async () => {
+  const provider = makeProvider({
+    search: ({ payload, index }) => {
+      if (index < 3) return { id: `empty-${index}`, total: 0, result: [] };
+      return { id: 'base', total: 10, result: ['x'] };
+    },
+    fetch: () => ({
+      result: [listingRow({ id: 'x', price: 2, currency: 'divine', hashes: { explicit: [['explicit.stat_cold', [0]]] } })],
+    }),
+  });
+  const service = makeService(provider);
+  const result = await service.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'base');
+  assert.equal(result.matchedStatCount, 1);
+  assert.equal(result.minMatched, 0);
+  assert.equal(result.sampleCount, 1);
+  assert.match(result.notice, /только по базе и редкости/);
+  assert.equal(provider.calls.search.length, 3);
+  assert.equal(provider.calls.search[2].payload.query.stats, undefined);
+  assert.equal(provider.calls.search[2].payload.query.type, 'Test Bow');
+});
+
+test('повторные продавцы схлопываются по минимальной цене, неизвестная валюта пропускается', async () => {
+  const rows = [
+    listingRow({ id: 'a', price: 1, currency: 'divine', seller: 'Same#1', hashes: HASHES_ALL }),
+    listingRow({ id: 'b', price: 0.5, currency: 'divine', seller: 'Same#1', hashes: HASHES_ALL }),
+    listingRow({ id: 'c', price: 4, currency: 'divine', seller: 'Other#2', hashes: HASHES_ALL }),
+    listingRow({ id: 'd', price: 5, currency: 'mystery-orb', seller: 'Third#3', hashes: HASHES_ALL }),
+  ];
+  const provider = makeProvider({
+    search: () => ({ id: 'q', total: 4, result: ['a', 'b', 'c', 'd'] }),
+    fetch: () => ({ result: rows }),
+  });
+  const service = makeService(provider);
+  const result = await service.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.sampleCount, 2);
+  assert.equal(result.fetchedCount, 4);
+  assert.ok(Math.abs(result.divineValue - 2.25) < 1e-9, 'медиана цен 0.5 и 4');
+  assert.ok(Math.abs(result.lowDivineValue - 1.375) < 1e-9);
+  assert.ok(Math.abs(result.highDivineValue - 3.125) < 1e-9);
+});
+
+test('пустой рынок и неизвестная база дают понятные причины без исключений', async () => {
+  const emptyProvider = makeProvider({
+    search: () => ({ id: 'q', total: 0, result: [] }),
+    fetch: () => ({ result: [] }),
+  });
+  const emptyService = makeService(emptyProvider);
+  const empty = await emptyService.estimate(mods());
+  assert.equal(empty.found, false);
+  assert.equal(empty.reason, 'market_no_listings');
+  assert.equal(empty.statCount, 4);
+  assert.ok(empty.tradeUrl);
+  assert.equal(emptyProvider.calls.search.length, 3);
+  assert.equal(emptyProvider.calls.fetch.length, 0);
+
+  const unknownProvider = makeProvider({
+    search: () => {
+      throw new ProviderError('Unknown item base type', { code: 'UNKNOWN_BASE', status: 400 });
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const unknown = await makeService(unknownProvider).estimate(mods());
+  assert.equal(unknown.found, false);
+  assert.equal(unknown.reason, 'market_bad_base');
+  assert.equal(unknownProvider.calls.search.length, 1, 'неизвестную базу не нужно повторять в fallback-режимах');
+});
+
+test('лимит запросов и сетевая ошибка официальной торговли преобразуются в причины', async () => {
+  const limitedProvider = makeProvider({
+    search: () => {
+      throw new ProviderError('Слишком часто', { code: 'RATE_LIMITED', status: 429, retryAfterMs: 5400 });
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const limited = await makeService(limitedProvider).estimate(mods());
+  assert.equal(limited.found, false);
+  assert.equal(limited.reason, 'market_rate_limited');
+  assert.equal(limited.retryAfterMs, 5400);
+  assert.equal(limitedProvider.calls.search.length, 1);
+  assert.match(limited.message, /Слишком часто/);
+
+  const offlineProvider = makeProvider({
+    search: () => {
+      throw new ProviderError('Нет соединения', { code: 'NETWORK' });
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const offline = await makeService(offlineProvider).estimate(mods());
+  assert.equal(offline.found, false);
+  assert.equal(offline.reason, 'market_offline');
+});
+
+test('свежий кеш справочника статов и баз читается с диска без повторной загрузки', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rows = [listingRow({ id: 'a', price: 1, currency: 'divine', hashes: HASHES_ALL })];
+  const firstProvider = makeProvider({
+    search: () => ({ id: 'q', total: 1, result: ['a'] }),
+    fetch: () => ({ result: rows }),
+  });
+  const first = makeService(firstProvider, {
+    dataDir: dir,
+    historyPath: null,
+    now: () => new Date('2026-12-21T10:00:00Z'),
+  });
+  assert.equal((await first.estimate(mods())).found, true);
+  assert.deepEqual(firstProvider.calls.stats, ['en']);
+
+  const secondProvider = makeProvider({
+    search: () => ({ id: 'q', total: 1, result: ['a'] }),
+    fetch: () => ({ result: rows }),
+  });
+  secondProvider.fetchStats = async () => {
+    throw new Error('сеть не должна вызываться при свежем кеше');
+  };
+  secondProvider.fetchItems = async () => {
+    throw new Error('сеть не должна вызываться при свежем кеше');
+  };
+  const second = makeService(secondProvider, {
+    dataDir: dir,
+    historyPath: null,
+    now: () => new Date('2026-12-21T11:00:00Z'),
+  });
+  const cached = await second.estimate(mods());
+  assert.equal(cached.found, true);
+  assert.equal(cached.mode, 'exact');
+  assert.equal(secondProvider.calls.search.length, 1);
+  assert.equal(secondProvider.calls.stats.length, 0);
+  assert.equal(secondProvider.calls.items.length, 0);
+});
+
+test('локальный трекер сохраняет историю наблюдений и показывает дельту к прошлой проверке', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let price = 1;
+  const provider = makeProvider({
+    search: () => ({ id: 'q', total: 1, result: ['a'] }),
+    fetch: () => ({ result: [listingRow({ id: 'a', price, currency: 'divine', hashes: HASHES_ALL })] }),
+  });
+  const service = makeService(provider, { dataDir: dir });
+  const first = await service.estimate(mods());
+  assert.equal(first.tracking.observations, 1);
+  assert.equal(first.tracking.previousDivineValue, null);
+  assert.equal(first.tracking.deltaPercent, null);
+
+  price = 2;
+  const second = await service.estimate(mods());
+  assert.equal(second.tracking.observations, 2);
+  assert.equal(second.tracking.previousDivineValue, 1);
+  assert.ok(Math.abs(second.tracking.deltaPercent - 100) < 1e-9);
+
+  const historyFile = path.join(dir, 'market-history.json');
+  assert.ok(fs.existsSync(historyFile));
+  const saved = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
+  assert.equal(saved.schema, 1);
+  assert.equal(Object.keys(saved.items).length, 1);
+  assert.equal(Object.values(saved.items)[0].points.length, 2);
+
+  // Новый экземпляр сервиса продолжает наблюдения с диска.
+  price = 2;
+  const restarted = makeService(provider, { dataDir: dir });
+  const third = await restarted.estimate(mods());
+  assert.equal(third.tracking.observations, 3);
+  assert.equal(third.tracking.previousDivineValue, 2);
+  assert.equal(third.tracking.deltaPercent, 0);
+});
+
+test('русский магический предмет ищется на ru-хосте по базе внутри имени и русским статам', async () => {
+  const text = [
+    'Класс предмета: Посохи',
+    'Редкость: Волшебный',
+    'Синеватый Звенящий посох усвоения',
+    '--------',
+    'Уровень предмета: 84',
+    '--------',
+    '+30 к максимуму здоровья',
+  ].join('\n');
+  const provider = makeProvider({
+    search: () => ({ id: 'q-ru', total: 1, result: ['r1'] }),
+    fetch: () => ({
+      result: [listingRow({ id: 'r1', price: 1, currency: 'divine', hashes: { explicit: [['explicit.stat_life', [0]]] } })],
+    }),
+  });
+  const result = await makeService(provider).estimate(mods(text));
+
+  assert.equal(result.found, true);
+  assert.equal(result.language, 'ru');
+  assert.equal(result.mode, 'exact');
+  assert.equal(result.baseType, 'Звенящий посох');
+  assert.equal(result.statCount, 1);
+  assert.equal(result.stats[0].statId, 'explicit.stat_life');
+  assert.deepEqual(provider.calls.stats, ['ru']);
+  assert.deepEqual(provider.calls.items, ['ru']);
+  assert.equal(provider.calls.search[0].lang, 'ru');
+  assert.equal(provider.calls.fetch[0].lang, 'ru');
+  assert.equal(provider.calls.search[0].payload.query.type, 'Звенящий посох');
+  assert.equal(provider.calls.search[0].payload.query.filters.type_filters.filters.rarity.option, 'magic');
+});
+
+test('предмет без модов оценивается по базе без stats-группы', async () => {
+  const text = ['Item Class: Bows', 'Rarity: Normal', 'Test Bow', '--------', 'Item Level: 80'].join('\n');
+  const provider = makeProvider({
+    search: () => ({ id: 'q', total: 1, result: ['n1'] }),
+    fetch: () => ({ result: [listingRow({ id: 'n1', price: 1, currency: 'divine', hashes: {} })] }),
+  });
+  const result = await makeService(provider).estimate(mods(text));
+
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'base');
+  assert.equal(result.statCount, 0);
+  assert.equal(result.totalModLines, 0);
+  assert.equal(provider.calls.search.length, 1);
+  assert.equal(provider.calls.search[0].payload.query.stats, undefined);
+  assert.match(result.notice, /нет модификаторов/);
+});
+
+test('неподходящая редкость не запускает сетевые запросы', async () => {
+  const provider = makeProvider({
+    search: () => {
+      throw new Error('сеть не должна вызываться');
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const service = makeService(provider);
+  const unique = await service.estimate({ rarity: 'unique', name: 'Headhunter', baseType: 'Heavy Belt' });
+  assert.equal(unique.found, false);
+  assert.equal(unique.reason, 'unsupported_rarity');
+  assert.equal(provider.calls.stats.length, 0);
+  assert.equal(provider.calls.search.length, 0);
+});

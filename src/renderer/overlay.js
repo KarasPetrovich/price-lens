@@ -144,7 +144,8 @@
     const rarity = item.rarity || 'unknown';
     const label = item.rarityLabelRu || 'Предмет';
     const color = rarityColor(rarity);
-    const icon = quote && /^https:\/\//i.test(quote.icon || '') ? quote.icon : '';
+    const rawIcon = (quote && quote.icon) || (state.market && state.market.icon) || '';
+    const icon = /^https:\/\//i.test(rawIcon) ? rawIcon : '';
     const badges = [];
     badges.push(`<span class="badge rarity">${esc(label)}</span>`);
     if (item.itemClass) badges.push(`<span class="badge">${esc(item.itemClass)}</span>`);
@@ -174,7 +175,7 @@
     const freshClass = mode === 'live' ? '' : 'cache';
     const updated = timeAgo(source.updatedAt);
     const modeLabel = mode === 'degraded' ? ' · часть данных из кеша' : mode === 'cache' ? ' · кеш' : '';
-    return `<span class="live-dot ${freshClass}"></span><b>poe.ninja</b>${updated ? ` · ${esc(updated)}` : ''}${esc(modeLabel)}`;
+    return `<span class="live-dot ${freshClass}"></span><b>${esc(source.name || 'poe.ninja')}</b>${updated ? ` · ${esc(updated)}` : ''}${esc(modeLabel)}`;
   }
 
   function footer(state, hintText = 'ещё раз') {
@@ -260,17 +261,140 @@
     };
   }
 
+  function marketCurrencyValue(market, currency, edge = '') {
+    const prefix = edge === 'low' ? 'low' : edge === 'high' ? 'high' : '';
+    const key = prefix ? `${prefix}${currency.charAt(0).toUpperCase()}${currency.slice(1)}Value` : `${currency}Value`;
+    const value = Number(market[key]);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function marketModeLabel(mode) {
+    if (mode === 'exact') return 'Точно по статам';
+    if (mode === 'similar') return 'Похожие по статам';
+    return 'По базе';
+  }
+
+  function marketStatsSummary(market) {
+    if (!market.statCount) return 'Статы не распознаны';
+    if (market.mode === 'exact') return `Учтено ${market.statCount} из ${market.statCount} статов`;
+    if (market.mode === 'similar') return `Учтено не менее ${market.minMatched} из ${market.statCount} статов`;
+    return `Статы не участвовали в фильтре · распознано ${market.statCount}`;
+  }
+
+  function marketStatsHtml(market) {
+    const stats = Array.isArray(market.stats) ? market.stats : [];
+    const shown = stats.slice(0, 5);
+    const more = Math.max(0, stats.length - shown.length);
+    let html = '<div class="market-evidence">';
+    html +=
+      '<div class="market-evidence-head"><span class="stats-glyph" aria-hidden="true">≡</span>' +
+      `<b>${esc(marketStatsSummary(market))}</b></div>`;
+    if (shown.length) {
+      html += '<div class="mod-chips">';
+      html += shown.map((stat) => `<span class="mod-chip" title="${esc(stat.raw)}">${esc(stat.raw)}</span>`).join('');
+      if (more > 0) html += `<span class="mod-chip more">+ ещё ${more}</span>`;
+      html += '</div>';
+    }
+    if (market.ignoredMods && market.ignoredMods.length) {
+      const ignored = market.ignoredMods.slice(0, 4).join('; ');
+      html += `<div class="market-ignored" title="${esc(ignored)}">Не распознано строк: ${market.ignoredMods.length}</div>`;
+    }
+    html += '</div>';
+    return html;
+  }
+
+  function marketNotice(market) {
+    const parts = [];
+    if (market.notice) parts.push(market.notice);
+    if (market.warning) parts.push(market.warning);
+    if (market.mode === 'exact' && market.ignoredMods && market.ignoredMods.length) {
+      parts.push(`Не распознано модов: ${market.ignoredMods.length}. Они не участвовали в поиске.`);
+    }
+    return parts.join(' ');
+  }
+
+  function marketLiquidity(market) {
+    const count = Math.max(0, Number(market.sampleCount) || 0);
+    const total = Math.max(count, Number(market.totalListings) || count);
+    let level = 0;
+    let label = 'Нет предложений';
+    if (count >= 10) {
+      level = 3;
+      label = 'Широкая выборка';
+    } else if (count >= 4) {
+      level = 2;
+      label = 'Средняя выборка';
+    } else if (count > 0) {
+      level = 1;
+      label = 'Мало предложений';
+    }
+    return {
+      level,
+      html: `<b>${esc(label)}</b><span class="liq-detail"> · изучено ${esc(formatInteger(count))} из ${esc(formatInteger(total))}</span>`,
+    };
+  }
+
+  function marketTrackingHtml(market) {
+    const delta = Number(market.tracking?.deltaPercent);
+    if (market.tracking?.deltaPercent == null || !Number.isFinite(delta)) return '';
+    const cls = delta > 0.05 ? 'up' : delta < -0.05 ? 'down' : 'flat';
+    const title = market.tracking.previousDivineValue
+      ? `Предыдущая оценка: ${formatNumber(market.tracking.previousDivineValue, 'mini')} Divine`
+      : 'Изменение к прошлой проверке этого предмета';
+    return `<span class="tracking-note ${cls}" title="${esc(title)}">К прошлой проверке ${esc(formatSignedPercent(delta))}</span>`;
+  }
+
   function resultCard(state) {
     const quote = state.quote;
+    const market = state.market && state.market.found ? state.market : null;
     const settings = state.settings || {};
     const rarity = state.item?.rarity || 'unknown';
     const color = rarityColor(rarity);
-    let html = '<article class="card">';
+    let html = `<article class="card${market ? ' market-card' : ''}">`;
     html += topbar(state);
     html += itemBlock(state);
     html += '<div class="ornament"></div>';
     html += '<section class="price-block">';
-    if (state.found && quote) {
+    if (market) {
+      const mainCurrency = chooseMainCurrency(market);
+      const mainValue = marketCurrencyValue(market, mainCurrency);
+      const formatted = formatNumber(mainValue, 'main');
+      const sizeClass = formatted.length > 14 ? ' small' : formatted.length > 9 ? ' medium' : '';
+      html +=
+        '<div class="price-topline"><span class="eyebrow">Рыночная оценка</span>' +
+        `<span class="market-mode-pill" data-mode="${esc(market.mode || 'base')}">${esc(marketModeLabel(market.mode))}</span></div>`;
+      html +=
+        '<div class="hero-price">' +
+        `<span class="amount${sizeClass}">${esc(formatted)}</span>` +
+        `<span class="unit"><i class="unit-orb ${mainCurrency}"></i>${esc(currencyLabel(mainCurrency))}</span>` +
+        '</div>';
+      if (settings.showSecondary !== false) {
+        const eq = equivalents(market, mainCurrency);
+        if (eq) html += `<div class="equivalents"><span class="equiv-label">ТАКЖЕ</span>${eq}</div>`;
+      }
+      const low = marketCurrencyValue(market, mainCurrency, 'low');
+      const high = marketCurrencyValue(market, mainCurrency, 'high');
+      if (low != null && high != null) {
+        html +=
+          '<div class="market-range">' +
+          '<span class="range-label">ДИАПАЗОН</span>' +
+          `<span class="range-value">${esc(formatNumber(low, 'mini'))} – ${esc(formatNumber(high, 'mini'))} ${esc(currencyLabel(mainCurrency))}</span>` +
+          marketTrackingHtml(market) +
+          '</div>';
+      }
+      const info = settings.showLiquidity !== false ? marketLiquidity(market) : null;
+      html += '<div class="data-row">';
+      if (info) {
+        html +=
+          '<span class="liquidity">' +
+          `<span class="liq-bars" data-level="${info.level}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+          `<span class="liq-text">${info.html}</span>` +
+          '</span>';
+      }
+      html += '<span class="category-tag">Официальная торговля</span>';
+      html += '</div>';
+      html += marketStatsHtml(market);
+    } else if (state.found && quote) {
       const mainCurrency = chooseMainCurrency(quote);
       const mainValue = currencyValue(quote, mainCurrency);
       const formatted = formatNumber(mainValue, 'main');
@@ -314,6 +438,10 @@
       html +=
         `<div class="notice">${WARN_ICON}<span>У этого уникального предмета есть варианты базы. Показана цена наиболее ликвидного из них — она может отличаться от вашего варианта.</span></div>`;
     }
+    if (market) {
+      const notice = marketNotice(market);
+      if (notice) html += `<div class="notice">${WARN_ICON}<span>${esc(notice)}</span></div>`;
+    }
     html += footer(state);
     html += '</article>';
     return { html, color };
@@ -356,6 +484,48 @@
           text: 'Название предмета на русском не удалось сопоставить с прайс-листом: возможно, это новый предмет, которого ещё нет в таблице соответствий.',
           hint: 'Включите в настройках игры показ названий предметов на английском и повторите проверку.',
         };
+      case 'market_no_listings':
+        return {
+          title: 'Похожих предложений нет',
+          text: 'В официальной торговле выбранной лиги сейчас нет активных предложений, подходящих под базу и свойства этого предмета.',
+          hint: 'Проверьте выбранную лигу или повторите проверку позже — объявления могли истечь.',
+        };
+      case 'market_no_price': {
+        const message = state.market?.message || '';
+        return {
+          title: 'Цена предложений не распознана',
+          text: 'Предложения найдены, но их валюта не сопоставилась с текущими курсами. Обновите цены в панели Price Lens и повторите проверку.',
+          hint: message,
+        };
+      }
+      case 'market_rate_limited': {
+        const seconds = Math.max(1, Math.ceil((Number(state.market?.retryAfterMs) || 0) / 1000));
+        return {
+          title: 'Торговля просит подождать',
+          text: 'Официальный Trade2 временно ограничил частоту запросов. Это защита от слишком частых проверок, а не ошибка предмета.',
+          hint: `Повторите проверку через ${seconds} ${plural(seconds, 'секунду', 'секунды', 'секунд')}.`,
+        };
+      }
+      case 'market_offline':
+        return {
+          title: 'Нет связи с торговлей',
+          text: 'Не удалось получить активные предложения с официального сайта Path of Exile 2. Проверьте подключение к интернету.',
+          hint: 'Оценка по статам требует сети: она запрашивает актуальные объявления, а не сохранённый прайс-лист.',
+        };
+      case 'market_bad_base':
+        return {
+          title: 'База предмета не распознана',
+          text: 'Официальная торговля не приняла базовый тип предмета. Для русских названий проверьте выбранную лигу и повторите попытку.',
+          hint: 'Если у предмета нестандартное название, включите английские названия в настройках игры.',
+        };
+      case 'market_error': {
+        const detail = state.market?.message ? ` ${String(state.market.message).slice(0, 180)}` : '';
+        return {
+          title: 'Не удалось оценить по рынку',
+          text: `Официальная торговля не вернула пригодных предложений.${detail}`,
+          hint: 'Попробуйте повторить проверку. Если ошибка сохраняется, откройте предмет в торговле вручную через историю.',
+        };
+      }
       default:
         return {
           title: 'Цена не найдена',
@@ -411,13 +581,15 @@
   }
 
   function loadingCard(state) {
+    const title = state.title || 'Считываем предмет';
+    const subtitle = state.subtitle || 'Текст предмета из буфера обмена';
     let html = '<article class="card loading">';
     html += topbar(state, true);
     html +=
       '<div class="loading-body">' +
       '<div class="lens-spinner" aria-hidden="true"></div>' +
-      '<div><div class="loading-title">Считываем предмет</div>' +
-      '<div class="loading-sub">Текст предмета из буфера обмена</div></div>' +
+      `<div><div class="loading-title">${esc(title)}</div>` +
+      `<div class="loading-sub">${esc(subtitle)}</div></div>` +
       '</div>';
     html += '</article>';
     return { html, color: '#e5bc78' };

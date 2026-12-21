@@ -186,6 +186,19 @@
     return quote.chaosValue;
   }
 
+  function marketEdgeValue(market, currency, edge) {
+    const prefix = edge === 'low' ? 'low' : 'high';
+    const key = `${prefix}${currency.charAt(0).toUpperCase()}${currency.slice(1)}Value`;
+    const value = Number(market[key]);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function marketModeLabel(mode) {
+    if (mode === 'exact') return 'точно по статам';
+    if (mode === 'similar') return 'похожие по статам';
+    return 'по базе';
+  }
+
   function currencyLabel(currency) {
     return currency === 'divine' ? 'Divine' : currency === 'exalted' ? 'Exalted' : 'Chaos';
   }
@@ -779,12 +792,17 @@
       '</div><div class="history-list">';
     state.history.forEach((entry) => {
       const quote = entry.quote;
+      const market = entry.market && entry.market.found ? entry.market : null;
+      const priceQuote = quote || market;
       const item = entry.item || {};
       const rarity = item.rarity || 'unknown';
       const rarityLabel = item.rarityLabelRu || 'Предмет';
       const showBase = item.baseType && String(item.baseType).toLowerCase() !== String(item.name || '').toLowerCase();
-      const artIcon = quote ? safeIcon(quote.icon) : '';
-      const main = quote ? `${formatNumber(currencyValue(quote, mainCurrency(quote)), 'main')} ${currencyLabel(mainCurrency(quote))}` : '';
+      const artIcon = priceQuote ? safeIcon(priceQuote.icon) : '';
+      const priceCurrency = priceQuote ? mainCurrency(priceQuote) : null;
+      const main = priceQuote
+        ? `${formatNumber(currencyValue(priceQuote, priceCurrency), 'main')} ${currencyLabel(priceCurrency)}`
+        : '';
       const secondParts = [];
       if (quote) {
         const currency = mainCurrency(quote);
@@ -795,6 +813,15 @@
             const value = currencyValue(quote, c);
             if (Number.isFinite(value)) secondParts.push(`≈ ${formatNumber(value, 'mini')} ${currencyLabel(c)}`);
           });
+      } else if (market) {
+        const low = marketEdgeValue(market, priceCurrency, 'low');
+        const high = marketEdgeValue(market, priceCurrency, 'high');
+        if (low != null && high != null) {
+          secondParts.push(`≈ ${formatNumber(low, 'mini')}–${formatNumber(high, 'mini')} ${currencyLabel(priceCurrency)}`);
+        }
+        secondParts.push(
+          `${formatInteger(market.sampleCount)} ${plural(market.sampleCount, 'предложение', 'предложения', 'предложений')}`
+        );
       }
       const trend = quote ? trendClass(quote.trend) : '';
       const missingLabel =
@@ -804,6 +831,18 @@
             ? 'Без оценки · уникальный предмет не найден'
             : entry.reason === 'untranslated'
               ? 'Без оценки · нужно английское название'
+              : entry.reason === 'market_no_listings'
+                ? 'Без оценки · похожих предложений нет'
+                : entry.reason === 'market_rate_limited'
+                  ? 'Без оценки · торговля просит подождать'
+                  : entry.reason === 'market_offline'
+                    ? 'Без оценки · нет связи с торговлей'
+                    : entry.reason === 'market_no_price'
+                      ? 'Без оценки · валюта предложений не распознана'
+                      : entry.reason === 'market_bad_base'
+                        ? 'Без оценки · база не распознана торговлей'
+                        : String(entry.reason || '').startsWith('market_')
+                          ? 'Без оценки · ошибка официальной торговли'
               : 'Без оценки · нет в прайс-листе';
       html +=
         '<div class="history-row">' +
@@ -816,13 +855,18 @@
         `<span>${esc(formatEntryTime(entry.at))}</span>` +
         (entry.league ? `<i></i><span>${esc(entry.league)}</span>` : '') +
         (entry.variantUncertain ? '<i></i><span>вариант базы не определён</span>' : '') +
+        (market
+          ? `<i></i><span>${esc(marketModeLabel(market.mode))}${market.statCount ? (market.mode === 'similar' ? ` · не менее ${market.minMatched} из ${market.statCount}` : market.mode === 'exact' ? ` · ${market.statCount} из ${market.statCount}` : '') : ''}</span>`
+          : '') +
         '</div></div>' +
-        (quote
+        (priceQuote
           ? `<div class="history-price"><div class="history-price-main">${esc(main)}</div><div class="history-price-second">${esc(secondParts.join(' · '))}</div></div>`
           : `<div class="history-price"><div class="history-price-main is-empty">${esc(missingLabel)}</div></div>`) +
         (trend
           ? `<div class="history-trend ${trend}">${trend === 'up' ? '▲' : trend === 'down' ? '▼' : '■'} ${esc(formatSignedPercent(quote.trend))}</div>`
-          : '<div class="history-trend"></div>') +
+          : market
+            ? `<div class="history-trend market">${esc(market.statCount ? (market.mode === 'similar' ? `≥ ${market.minMatched} стат.` : market.mode === 'exact' ? `${market.statCount} стат.` : 'база') : 'база')}</div>`
+            : '<div class="history-trend"></div>') +
         `<button class="history-trade" type="button" data-history-trade="${esc(entry.id)}" title="Открыть похожие предложения в официальной торговле">${ICON_EXTERNAL}<span>Торговля</span></button>` +
         '</div>';
     });
@@ -1070,6 +1114,7 @@
         const entry = state.history.find((item) => item.id === historyTrade.dataset.historyTrade);
         if (entry) {
           api.openTrade({
+            marketUrl: entry.market?.tradeUrl || null,
             history: {
               name: entry.quote?.name || entry.canonicalName || entry.item?.name || '',
               baseType: entry.quote?.baseType || entry.item?.baseType || '',
