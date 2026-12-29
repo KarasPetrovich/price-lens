@@ -53,4 +53,28 @@ contextBridge.exposeInMainWorld('priceLens', {
   clearOptimizer: () => ipcRenderer.invoke('optimizer:clear'),
   setOptimizerProfile: (profileId) => ipcRenderer.invoke('optimizer:set-profile', profileId),
   onOptimizerUpdated: (callback) => subscribe('optimizer:updated', callback),
+
+  // Конфигуратор билда
+  getLab: () => ipcRenderer.invoke('lab:get'),
+  getLabTree: () => ipcRenderer.invoke('lab:get-tree'),
+  updateLab: (patch) => ipcRenderer.invoke('lab:update', patch),
+  labTreeAction: (action) => ipcRenderer.invoke('lab:tree-action', action),
+  importOptimizerToLab: () => ipcRenderer.invoke('lab:import-optimizer'),
+  resetLab: () => ipcRenderer.invoke('lab:reset'),
+  pinLabBaseline: (payload) => ipcRenderer.invoke('lab:pin-baseline', payload),
+  equipLabItem: (payload) => ipcRenderer.invoke('lab:equip-item', payload),
+  removeLabGear: (slot) => ipcRenderer.invoke('lab:remove-gear', slot),
+  onLabUpdated: (callback) => subscribe('lab:updated', callback),
+
+  // Конфигуратор крафта
+  getCraft: () => ipcRenderer.invoke('craft:get'),
+  newCraftItem: (payload) => ipcRenderer.invoke('craft:new', payload),
+  applyCraftCurrency: (payload) => ipcRenderer.invoke('craft:apply', payload),
+  undoCraft: () => ipcRenderer.invoke('craft:undo'),
+  setCraftTargets: (targets) => ipcRenderer.invoke('craft:set-targets', targets),
+  getCraftPool: (payload) => ipcRenderer.invoke('craft:pool', payload),
+  searchCraftBases: (payload) => ipcRenderer.invoke('craft:search-bases', payload),
+  simulateCraft: (payload) => ipcRenderer.invoke('craft:simulate', payload),
+  copyCraftText: () => ipcRenderer.invoke('craft:copy-text'),
+  onCraftPrices: (callback) => subscribe('craft:prices', callback),
 });

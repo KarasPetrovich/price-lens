@@ -20,6 +20,11 @@ const { SettingsStore } = require('./settings-store');
 const { HistoryStore } = require('./history-store');
 const { AdvisorStore } = require('./advisor-store');
 const { OptimizerService } = require('./optimizer-service');
+const { LabStore } = require('./lab-store');
+const { CraftStore } = require('./craft-store');
+const { BuildLab } = require('../core/build-lab');
+const { CraftEngine } = require('../core/craft-engine');
+const craftRu = require('../core/craft-ru');
 const { PriceService } = require('../core/price-service');
 const { TradeMarketService } = require('../core/trade-market-service');
 const { getAdvisorCatalog, PROFILES } = require('../core/build-advisor');
@@ -67,6 +72,11 @@ function main() {
   let advisorStore = null;
   let buildMeta = null;
   let optimizer = null;
+  let lab = null;
+  let labStore = null;
+  let labTreeCache = null;
+  let craft = null;
+  let craftStore = null;
   let priceService = null;
   let tradeMarket = null;
   let dashboardWindow = null;
@@ -888,6 +898,7 @@ function main() {
         rates: advisorRates(),
         priceStatus: { mode: status.mode, updatedAt: status.updatedAt, league: status.league },
       });
+      if (craft) broadcast('craft:prices', { prices: craftPrices(), priceStatus: advisorPriceStatus() });
     }
     refreshTray();
   }
@@ -944,6 +955,172 @@ function main() {
       ok: false,
       code: error?.code || 'IMPORT_FAILED',
       message: error?.message || String(error),
+    };
+  }
+
+  // ─────────────────────────── конфигуратор билда ───────────────────────────
+
+  function labCurrentState() {
+    const saved = labStore.get();
+    if (saved) return lab.normalizeState(saved);
+    const initial = lab.normalizeState(lab.defaultState());
+    labStore.set(initial);
+    return initial;
+  }
+
+  function labEnvelope(stateInput, options = {}) {
+    const normalized = lab.normalizeState(stateInput);
+    const result = lab.compute(normalized, options);
+    return {
+      ok: true,
+      catalog: lab.catalog(),
+      state: result.state,
+      result,
+      hasOptimizer: Boolean(optimizer?.state?.snapshot),
+      optimizerProfile: optimizer?.state?.profileId || 'auto',
+    };
+  }
+
+  function labCommit(stateInput, options = {}) {
+    const envelope = labEnvelope(stateInput, options);
+    labStore.set(envelope.state);
+    return envelope;
+  }
+
+  function labErrorResult(error) {
+    return { ok: false, code: error?.code || 'LAB_FAILED', message: error?.message || String(error) };
+  }
+
+  // ─────────────────────────── конфигуратор крафта ───────────────────────────
+
+  function priceInfoByName(name) {
+    if (!name) return null;
+    if (name.startsWith('essence:')) {
+      const ess = craft.essenceById.get(name.slice('essence:'.length));
+      name = ess ? ess.name : '';
+    }
+    const quote = priceService?.index ? priceService.index.findByExactName(name) : null;
+    if (!quote) return null;
+    const divine = quote.divineValue ?? quote.primaryValue ?? null;
+    return {
+      name: quote.name,
+      divine,
+      exalted: quote.exaltedValue ?? (divine != null && priceService.index.rates.exalted != null ? divine * priceService.index.rates.exalted : null),
+      chaos: quote.chaosValue ?? (divine != null && priceService.index.rates.chaos != null ? divine * priceService.index.rates.chaos : null),
+      listingCount: quote.listingCount ?? null,
+    };
+  }
+
+  function craftPrices() {
+    const result = {};
+    for (const def of craft.listCurrencies()) {
+      result[def.id] = priceInfoByName(def.priceName);
+    }
+    for (const ess of craft.listEssences()) {
+      result[`essence:${ess.id}`] = priceInfoByName(ess.name);
+    }
+    for (const omen of craft.listOmens ? craft.listOmens() : craft.omens) {
+      result[`omen:${omen.id}`] = priceInfoByName(omen.name);
+    }
+    return result;
+  }
+
+  function craftPayload() {
+    const data = craftStore.data;
+    const item = data.item;
+    const targets = craft.constructor.normalizeTargets ? craft.constructor.normalizeTargets(data.targets) : data.targets;
+    let report = [];
+    let text = '';
+    let reportError = null;
+    const modLines = {};
+    const modLinesRu = {};
+    let base = null;
+    let implicitRu = [];
+    if (item) {
+      try {
+        report = craft.nextStepReport(item, targets);
+        text = craft.formatItemText(item);
+      } catch (error) {
+        reportError = error?.message || String(error);
+      }
+      // Шаблоны строк всех модов предмета (включая осквернённые имплиситы и особые моды эссенций):
+      // нужны интерфейсу, чтобы отрисовать предмет после перезапуска без обращения к пулу базы.
+      for (const mod of [...(item.mods || []), ...(item.corruptMods || [])]) {
+        const def = craft.mods[mod.id];
+        if (def && Array.isArray(def.l)) {
+          modLines[mod.id] = def.l;
+          modLinesRu[mod.id] = craftRu.ruModTemplates(def.l);
+        }
+      }
+      const rawBase = craft.getBase(item.baseId);
+      const implicitSource = item.implicit && Array.isArray(item.implicit.lines) && item.implicit.lines.length ? item.implicit.lines.join('\n') : rawBase?.implicit || '';
+      implicitRu = craftRu.ruImplicitLines(implicitSource);
+      base = rawBase ? { ...rawBase, ruName: craftRu.ruBaseName(rawBase.name), implicitRu } : null;
+    }
+    return {
+      ok: true,
+      item,
+      text,
+      targets: data.targets || [],
+      report,
+      reportError,
+      modLines,
+      modLinesRu,
+      implicitRu,
+      base,
+      prices: craftPrices(),
+      currencies: craft.listCurrencies(),
+      essences: craft.listEssences(),
+      omens: craft.omens,
+      baseTypes: craft.listBaseTypes(),
+      historyDepth: data.history.length,
+      priceStatus: advisorPriceStatus(),
+    };
+  }
+
+  function craftCosts(simulation) {
+    const prices = craftPrices();
+    const rows = [];
+    let perAttempt = 0;
+    let perSuccess = 0;
+    let pricedAll = true;
+    for (const [key, count] of Object.entries(simulation.perSuccess || {})) {
+      let priceKey = key;
+      if (key.startsWith('omen:')) priceKey = key;
+      const price = priceKey.startsWith('omen:') ? prices[priceKey] : prices[key];
+      const unit = price?.divine ?? null;
+      const attemptCount = simulation.perAttempt?.[key] ?? 0;
+      const fallbackName = price?.name || (key.startsWith('omen:') ? craft.omens.find((o) => `omen:${o.id}` === key)?.name : craft.getCurrencyDef(key)?.name) || key;
+      let ruName = fallbackName;
+      if (key.startsWith('omen:')) ruName = craftRu.ruOmen(key.slice('omen:'.length), fallbackName);
+      else if (key.startsWith('essence:')) {
+        const ess = craft.essenceById.get(key.slice('essence:'.length));
+        ruName = ess ? craftRu.ruEssence(ess.name) : fallbackName;
+      } else ruName = craftRu.ruCurrency(key, fallbackName);
+      const row = {
+        key,
+        name: fallbackName,
+        ruName,
+        perSuccess: count,
+        perAttempt: attemptCount,
+        unitDivine: unit,
+        costPerSuccess: unit != null ? unit * count : null,
+        costPerAttempt: unit != null ? unit * attemptCount : null,
+      };
+      if (unit == null) pricedAll = false;
+      else {
+        perAttempt += row.costPerAttempt;
+        perSuccess += row.costPerSuccess;
+      }
+      rows.push(row);
+    }
+    rows.sort((a, b) => (b.costPerSuccess || 0) - (a.costPerSuccess || 0));
+    return {
+      rows,
+      perAttemptDivine: pricedAll ? perAttempt : rows.some((r) => r.costPerAttempt != null) ? perAttempt : null,
+      perSuccessDivine: pricedAll ? perSuccess : rows.some((r) => r.costPerSuccess != null) ? perSuccess : null,
+      complete: pricedAll,
+      rates: advisorRates(),
     };
   }
 
@@ -1065,6 +1242,273 @@ function main() {
         return optimizerErrorResult(error);
       }
     });
+
+    // ── Конфигуратор билда ──
+    ipcMain.handle('lab:get-tree', () => {
+      if (!labTreeCache) labTreeCache = require('../core/data/game-tree.json');
+      return labTreeCache;
+    });
+    ipcMain.handle('lab:get', () => {
+      try {
+        return labEnvelope(labCurrentState(), { recommendations: true });
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:update', (_event, patch) => {
+      try {
+        const current = labCurrentState();
+        const safePatch = patch && typeof patch === 'object' ? patch : {};
+        // Массив supports/gear заменяется целиком; вложенные options/attributeChoices мержатся.
+        const merged = {
+          ...current,
+          ...safePatch,
+          options: { ...(current.options || {}), ...(safePatch.options && typeof safePatch.options === 'object' ? safePatch.options : {}) },
+          attributeChoices: safePatch.attributeChoices && typeof safePatch.attributeChoices === 'object' ? { ...current.attributeChoices, ...safePatch.attributeChoices } : current.attributeChoices,
+          multiChoices: safePatch.multiChoices && typeof safePatch.multiChoices === 'object' ? { ...current.multiChoices, ...safePatch.multiChoices } : current.multiChoices,
+        };
+        const envelope = labCommit(merged, { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return envelope;
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:tree-action', (_event, action) => {
+      try {
+        let state = labCurrentState();
+        const type = action?.type;
+        if (type === 'allocate') state = lab.allocateNode(state, Number(action.nodeId));
+        else if (type === 'deallocate') state = lab.deallocateNode(state, Number(action.nodeId));
+        else if (type === 'set-class') state = lab.setClass(state, String(action.className || state.className), action.ascendancy);
+        else if (type === 'set-ascendancy') state = lab.setAscendancy(state, String(action.ascendancy || ''));
+        else if (type === 'clear-tree') state = { ...state, allocatedNodes: [], attributeChoices: {}, multiChoices: {} };
+        else return { ok: false, code: 'UNKNOWN_ACTION', message: 'Неизвестное действие с деревом.' };
+        const envelope = labCommit(state, { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return envelope;
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:import-optimizer', () => {
+      try {
+        if (!optimizer?.state?.snapshot) return { ok: false, code: 'NO_OPTIMIZER', message: 'Сначала импортируйте сборку в разделе «Мой герой».' };
+        const state = lab.stateFromOptimizer(optimizer.state.snapshot);
+        const envelope = labCommit(state, { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return envelope;
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:reset', () => {
+      try {
+        const envelope = labCommit(lab.defaultState(), { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return envelope;
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:pin-baseline', (_event, payload) => {
+      try {
+        let state = labCurrentState();
+        if (payload && payload.clear) {
+          state = { ...state, baseline: null };
+        } else {
+          const fresh = lab.compute({ ...state, baseline: null }, { recommendations: false });
+          state = { ...state, baseline: { metrics: fresh.metrics, pinnedAt: new Date().toISOString() } };
+        }
+        const envelope = labCommit(state, { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return envelope;
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:equip-item', (_event, payload) => {
+      try {
+        const item = payload?.item;
+        if (!item || !item.baseId || !craft.getBase(item.baseId)) return { ok: false, code: 'NO_ITEM', message: 'Нет предмета для примерки.' };
+        const base = craft.getBase(item.baseId);
+        let slot = payload?.slot && payload.slot !== 'auto' ? String(payload.slot) : lab.defaultSlotForBase(base);
+        let state = labCurrentState();
+        if (slot === 'ring1' && state.gear.some((g) => g.slot === 'ring1') && !state.gear.some((g) => g.slot === 'ring2')) slot = 'ring2';
+        else if (slot === 'ring2' && state.gear.some((g) => g.slot === 'ring2') && !state.gear.some((g) => g.slot === 'ring1')) slot = 'ring1';
+        const lines = craft.itemModLines(item);
+        // Внутренние строки модов остаются английскими (их разбирает калькулятор билда),
+        // а отображаемые название и база — русские.
+        const gearItem = {
+          id: `craft:${Date.now().toString(36)}`,
+          slot,
+          baseId: base.id,
+          baseName: craftRu.ruBaseName(base.name),
+          baseType: base.type,
+          itemLevel: item.itemLevel,
+          quality: item.quality || 0,
+          rarity: item.rarity || 'rare',
+          name: craftRu.ruBaseName(base.name),
+          lines: { implicits: lines.implicits, explicits: lines.explicits },
+        };
+        const gear = state.gear.filter((g) => g.slot !== slot);
+        gear.push(gearItem);
+        state = { ...state, gear };
+        const envelope = labCommit(state, { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return { ...envelope, slot, slotLabel: (lab.catalog().slots.find((s) => s.id === slot) || {}).label || slot };
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+    ipcMain.handle('lab:remove-gear', (_event, slot) => {
+      try {
+        const state = labCurrentState();
+        const next = { ...state, gear: state.gear.filter((g) => g.slot !== slot) };
+        const envelope = labCommit(next, { recommendations: true });
+        broadcast('lab:updated', envelope);
+        return envelope;
+      } catch (error) {
+        return labErrorResult(error);
+      }
+    });
+
+    // ── Конфигуратор крафта ──
+    ipcMain.handle('craft:get', () => craftPayload());
+    ipcMain.handle('craft:new', (_event, payload) => {
+      try {
+        const baseId = String(payload?.baseId || '');
+        const base = craft.getBase(baseId);
+        if (!base) return { ok: false, code: 'NO_BASE', message: 'База предмета не найдена.' };
+        const itemLevel = Math.max(1, Math.min(100, Math.trunc(Number(payload?.itemLevel) || 1)));
+        const quality = Math.max(0, Math.min(20, Math.trunc(Number(payload?.quality) || 0)));
+        const item = craft.createItem({ baseId, itemLevel, quality });
+        craftStore.data.baseId = baseId;
+        craftStore.data.itemLevel = itemLevel;
+        craftStore.data.quality = quality;
+        craftStore.data.item = item;
+        craftStore.data.history = [];
+        craftStore.save();
+        return craftPayload();
+      } catch (error) {
+        return { ok: false, code: error?.code || 'CRAFT_FAILED', message: error?.message || String(error) };
+      }
+    });
+    ipcMain.handle('craft:apply', (_event, payload) => {
+      try {
+        const data = craftStore.data;
+        if (!data.item) return { ok: false, code: 'NO_ITEM', message: 'Сначала создайте предмет.' };
+        const currencyId = String(payload?.currencyId || '');
+        const omen = payload?.omen ? String(payload.omen) : undefined;
+        const def = craft.getCurrencyDef(currencyId);
+        if (!def) return { ok: false, code: 'UNKNOWN_ACTION', message: 'Неизвестная валюта.' };
+        const result = craft.applyCurrency(data.item, currencyId, omen ? { omen } : {});
+        if (!result.ok) return { ok: false, code: result.code, message: result.error || result.message || 'Действие невозможно.' };
+        craftStore.pushHistory(data.item);
+        data.item = result.item;
+        craftStore.save();
+        const charged = [{ key: currencyId, name: def.name }];
+        if (omen) charged.push({ key: `omen:${omen}`, name: craft.getOmen(omen)?.name || omen });
+        return { ok: true, events: result.events || [], charged, payload: craftPayload() };
+      } catch (error) {
+        return { ok: false, code: error?.code || 'CRAFT_FAILED', message: error?.message || String(error) };
+      }
+    });
+    ipcMain.handle('craft:undo', () => {
+      const data = craftStore.data;
+      const prev = craftStore.popHistory();
+      if (prev) {
+        data.item = prev;
+        craftStore.save();
+      }
+      return { ok: Boolean(prev), payload: craftPayload() };
+    });
+    ipcMain.handle('craft:set-targets', (_event, targets) => {
+      const list = Array.isArray(targets) ? targets : [];
+      const clean = [];
+      for (const entry of list.slice(0, 8)) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (entry.id && craft.mods[entry.id]) clean.push({ id: String(entry.id) });
+        else if (entry.group && typeof entry.group === 'string') clean.push({ group: entry.group.slice(0, 80) });
+      }
+      craftStore.data.targets = clean;
+      craftStore.save();
+      return craftPayload();
+    });
+    ipcMain.handle('craft:pool', (_event, payload) => {
+      try {
+        const baseId = String(payload?.baseId || '');
+        const itemLevel = Math.max(1, Math.min(100, Math.trunc(Number(payload?.itemLevel) || 1)));
+        if (!craft.getBase(baseId)) return { ok: false, message: 'База не найдена.' };
+        const pool = craft.poolFor(baseId, itemLevel);
+        const mapEntry = (entry) => {
+          const tier = craft.tierInfo(entry.id);
+          return {
+            id: entry.id,
+            type: entry.type,
+            group: entry.group,
+            level: entry.level,
+            weight: entry.weight,
+            affix: entry.mod.affix || '',
+            lines: entry.mod.l,
+            linesRu: craftRu.ruModTemplates(entry.mod.l),
+            tier: tier.tier,
+            tiers: tier.tiers,
+            tags: entry.mod.tags || [],
+          };
+        };
+        return { ok: true, prefixes: pool.prefixes.map(mapEntry), suffixes: pool.suffixes.map(mapEntry) };
+      } catch (error) {
+        return { ok: false, message: error?.message || String(error) };
+      }
+    });
+    ipcMain.handle('craft:search-bases', (_event, payload) => {
+      const type = typeof payload?.type === 'string' ? payload.type : '';
+      const query = typeof payload?.query === 'string' ? payload.query.slice(0, 60) : '';
+      const limit = Math.max(1, Math.min(120, Number(payload?.limit) || 80));
+      return craft.searchBases({ type, query, limit }).map((b) => ({
+        id: b.id,
+        name: b.name,
+        ruName: craftRu.ruBaseName(b.name),
+        type: b.type,
+        req: b.req,
+        tags: b.tags,
+        implicit: b.implicit || '',
+        implicitRu: craftRu.ruImplicitLines(b.implicit || ''),
+        armour: b.armour || null,
+        weapon: b.weapon || null,
+        quality: b.quality || 0,
+      }));
+    });
+    ipcMain.handle('craft:simulate', (_event, payload) => {
+      try {
+        const data = craftStore.data;
+        const baseId = String(payload?.baseId || data.baseId || data.item?.baseId || '');
+        const itemLevel = Math.max(1, Math.min(100, Math.trunc(Number(payload?.itemLevel) || data.itemLevel || 80)));
+        if (!craft.getBase(baseId)) return { ok: false, message: 'Сначала выберите базу предмета.' };
+        const rawTargets = Array.isArray(payload?.targets) ? payload.targets : data.targets;
+        const targets = rawTargets.filter((t) => t && (t.id || t.group));
+        if (!targets.length) return { ok: false, message: 'Выберите хотя бы один целевой мод.' };
+        const trials = Math.max(50, Math.min(10000, Math.trunc(Number(payload?.trials) || 2000)));
+        const seed = Math.trunc(Number(payload?.seed) || 20261229);
+        const plan = payload?.plan && typeof payload.plan === 'object' ? { ...payload.plan } : { kind: 'classic' };
+        if (plan.kind === 'essence') {
+          plan.essenceId = String(plan.essenceId || '').replace(/^essence:/, '');
+          if (!craft.essenceById.get(plan.essenceId)) return { ok: false, message: 'Выберите эссенцию для плана крафта.' };
+        }
+        const simulation = craft.simulate({ baseId, itemLevel, targets, plan, trials, seed });
+        if (!simulation.ok) return { ok: false, message: simulation.error || 'Симуляция не удалась.' };
+        return { ok: true, simulation, costs: craftCosts(simulation) };
+      } catch (error) {
+        return { ok: false, message: error?.message || String(error) };
+      }
+    });
+    ipcMain.handle('craft:copy-text', () => {
+      const item = craftStore.data.item;
+      if (!item) return { ok: false, message: 'Нет предмета.' };
+      clipboard.writeText(craft.formatItemText(item));
+      return { ok: true };
+    });
   }
 
   // ─────────────────────────── запуск ───────────────────────────
@@ -1078,6 +1522,10 @@ function main() {
     optimizer = new OptimizerService({ filePath: path.join(userData, 'optimizer.json') });
     optimizer.on('updated', (payload) => broadcast('optimizer:updated', optimizerEnvelope(payload)));
     optimizer.on('watch-error', (info) => log('optimizer file watch error', info.message));
+    lab = new BuildLab();
+    labStore = new LabStore(path.join(userData, 'build-lab.json'));
+    craft = new CraftEngine();
+    craftStore = new CraftStore(path.join(userData, 'craft.json'));
     priceService = new PriceService({ dataDir: path.join(userData, 'cache') });
     priceService.on('status', handlePriceStatus);
     tradeMarket = new TradeMarketService({
