@@ -32,6 +32,7 @@ const { summarize: summarizeStash, toCsv: stashToCsv, toExportJson: stashToExpor
 const { getAdvisorCatalog, PROFILES } = require('../core/build-advisor');
 const { BuildMetaService } = require('../core/build-meta');
 const { parseItemText } = require('../core/item-parser');
+const { IDS: CURRENCY_IDS } = require('../core/currency');
 const { nameKey, containsCyrillic } = require('../core/text');
 const { getNative } = require('./native');
 
@@ -49,6 +50,9 @@ const HOTKEY_OPTIONS = [
   { id: 'F9', label: 'F9' },
 ];
 const HOTKEYS = new Map(HOTKEY_OPTIONS.map((entry) => [entry.id, entry.label]));
+const QUICK_HOTKEY_OPTIONS = [{ id: '', label: 'Выключена' }, ...HOTKEY_OPTIONS];
+const QUICK_HOTKEYS = new Map(QUICK_HOTKEY_OPTIONS.map((entry) => [entry.id, entry.label]));
+const STASH_CURRENCIES = new Set(CURRENCY_IDS);
 const POSITIONS = new Set(['cursor', 'right', 'left']);
 const CAPTURE_MODES = new Set(['auto', 'clipboard']);
 const HIDE_DELAYS = new Set([0, 5, 10, 15, 20, 30, 60]);
@@ -89,6 +93,8 @@ function main() {
   let overlayReady = null;
   let hotkeyRegistered = false;
   let hotkeyError = null;
+  let quickHotkeyRegistered = false;
+  let quickHotkeyError = null;
   let gameActive = false;
   let gameTimer = null;
   let hideTimer = null;
@@ -132,11 +138,18 @@ function main() {
     return HOTKEYS.get(accelerator) || accelerator;
   }
 
+  function quickHotkeyLabel(accelerator) {
+    if (!accelerator) return '';
+    return QUICK_HOTKEYS.get(accelerator) || accelerator;
+  }
+
   function overlaySettings() {
     const s = settings.getAll();
     return {
       hotkey: s.hotkey,
       hotkeyLabel: hotkeyLabel(s.hotkey),
+      quickHotkey: s.quickHotkey,
+      quickHotkeyLabel: quickHotkeyLabel(s.quickHotkey),
       captureMode: s.captureMode,
       position: s.position,
       hideDelaySeconds: s.hideDelaySeconds,
@@ -214,6 +227,13 @@ function main() {
       rawSampleCount: market.rawSampleCount ?? null,
       outliersRemoved: market.outliersRemoved ?? 0,
       sampleSize: market.sampleSize ?? null,
+      quick: Boolean(market.quick),
+      reserve: Boolean(market.reserve),
+      reserveKind: market.reserveKind || null,
+      reserveAsOf: market.reserveAsOf || null,
+      reserveAgeMs: market.reserveAgeMs ?? null,
+      reserveSamples: market.reserveSamples ?? null,
+      rateLimited: Boolean(market.rateLimited),
       freshness: market.freshness || null,
       appliedFilters: market.appliedFilters || null,
       cached: Boolean(market.cached),
@@ -258,6 +278,7 @@ function main() {
       rates: stashRates(),
       league: priceService?.league || null,
       hotkeyLabel: hotkeyLabel(settings?.get?.('hotkey') || 'CommandOrControl+D'),
+      currency: settings?.get?.('stashCurrency') || 'divine',
       version: PACKAGE_VERSION,
     };
   }
@@ -274,6 +295,8 @@ function main() {
    */
   function stashCapture(item, result, market = null) {
     if (!stashStore || !stashStore.getCollecting()) return null;
+    // Резервная оценка из истории не должна попадать в смету как свежая цена.
+    if (market?.reserve) return { collecting: true, added: false, reason: 'reserve' };
     const league = priceService?.league || market?.league || null;
     let entry = null;
     try {
@@ -507,6 +530,17 @@ function main() {
           triggerPriceCheck('tray').catch((error) => log('tray check error', String(error)));
         },
       },
+      ...(settings.get('quickHotkey')
+        ? [
+            {
+              label: `Быстрая проверка по базе (${quickHotkeyLabel(settings.get('quickHotkey'))})`,
+              enabled: quickHotkeyRegistered,
+              click: () => {
+                triggerPriceCheck('tray-quick', { quick: true }).catch((error) => log('tray quick check error', String(error)));
+              },
+            },
+          ]
+        : []),
       {
         label: 'Скрыть карточку',
         enabled: overlayWindow ? overlayWindow.isVisible() : false,
@@ -672,7 +706,8 @@ function main() {
     };
   }
 
-  async function runLookup(text, geometry, sourceInfo) {
+  async function runLookup(text, geometry, sourceInfo = {}) {
+    const quick = Boolean(sourceInfo.quick);
     const parsed = parseItemText(text);
     if (!parsed.ok) {
       await showOverlayState({ kind: 'error', code: parsed.error === 'EMPTY' ? 'EMPTY' : 'NO_ITEM' }, geometry);
@@ -699,12 +734,17 @@ function main() {
       await showOverlayState(
         {
           kind: 'loading',
-          title: 'Оцениваем по рынку',
-          subtitle: 'Сверяем статы с предложениями официальной торговли',
+          title: quick ? 'Быстрая проверка по базе' : 'Оцениваем по рынку',
+          subtitle: quick
+            ? 'Один запрос к Trade2: только база и редкость'
+            : 'Сверяем статы с предложениями официальной торговли',
         },
         geometry
       );
-      const market = await tradeMarket.estimate(item, { league: priceService.league || undefined });
+      const market = await tradeMarket.estimate(item, {
+        league: priceService.league || undefined,
+        mode: quick ? 'fast' : 'full',
+      });
       const marketEntry = clientMarket(market);
       const stashInfo = stashCapture(item, result, market);
       const state = {
@@ -719,12 +759,19 @@ function main() {
         alternatives: [],
         rates: { ...priceService.index.rates },
         stash: stashInfo || undefined,
-        source: {
-          name: 'pathofexile.com/trade2',
-          league: priceService.league || null,
-          updatedAt: market.fetchedAt || null,
-          mode: market.found ? 'live' : 'empty',
-        },
+        source: market.reserve
+          ? {
+              name: 'История Price Lens',
+              league: priceService.league || null,
+              updatedAt: market.reserveAsOf || market.fetchedAt || null,
+              mode: 'cache',
+            }
+          : {
+              name: 'pathofexile.com/trade2',
+              league: priceService.league || null,
+              updatedAt: market.fetchedAt || null,
+              mode: market.found ? 'live' : 'empty',
+            },
       };
       await showOverlayState(state, geometry);
       const entry = pickHistoryEntry(item, result, market);
@@ -737,7 +784,7 @@ function main() {
         item.name,
         '=>',
         market.found
-          ? `${market.mode} ${market.divineValue} divine, sample ${market.sampleCount}/${market.totalListings}, stats ${market.matchedStatCount}/${market.statCount}`
+          ? `${market.reserve ? `reserve(${market.reserveKind})` : market.quick ? 'quick' : market.mode} ${market.divineValue} divine, sample ${market.sampleCount}/${market.totalListings}, stats ${market.matchedStatCount}/${market.statCount}`
           : market.reason
       );
       return {
@@ -837,7 +884,7 @@ function main() {
       } else {
         text = await clipboard.readText();
       }
-      return await runLookup(text, geometry, { trigger, fromGame });
+      return await runLookup(text, geometry, { trigger, fromGame, quick: Boolean(options.quick) });
     } catch (error) {
       log('check failed', String(error && error.stack ? error.stack : error));
       try {
@@ -959,6 +1006,12 @@ function main() {
       out.league = input.league;
     }
     if ('hotkey' in input && HOTKEYS.has(input.hotkey)) out.hotkey = input.hotkey;
+    if ('quickHotkey' in input && typeof input.quickHotkey === 'string' && QUICK_HOTKEYS.has(input.quickHotkey)) {
+      out.quickHotkey = input.quickHotkey;
+    }
+    if ('stashCurrency' in input && typeof input.stashCurrency === 'string' && STASH_CURRENCIES.has(input.stashCurrency)) {
+      out.stashCurrency = input.stashCurrency;
+    }
     if ('captureMode' in input && CAPTURE_MODES.has(input.captureMode)) out.captureMode = input.captureMode;
     if ('position' in input && POSITIONS.has(input.position)) out.position = input.position;
     if ('hideDelaySeconds' in input && HIDE_DELAYS.has(Number(input.hideDelaySeconds))) out.hideDelaySeconds = Number(input.hideDelaySeconds);
@@ -982,6 +1035,8 @@ function main() {
     const accelerator = settings.get('hotkey');
     hotkeyRegistered = false;
     hotkeyError = null;
+    quickHotkeyRegistered = false;
+    quickHotkeyError = null;
     try {
       hotkeyRegistered = globalShortcut.register(accelerator, () => {
         triggerPriceCheck('hotkey').catch((error) => log('hotkey check error', String(error)));
@@ -990,7 +1045,31 @@ function main() {
     } catch (error) {
       hotkeyError = `Некорректная горячая клавиша: ${String(error.message || error)}`;
     }
-    broadcast('app:hotkey', { registered: hotkeyRegistered, error: hotkeyError, hotkey: accelerator, label: hotkeyLabel(accelerator) });
+    const quickAccelerator = settings.get('quickHotkey');
+    // Быстрая проверка — отдельная горячая клавиша. Если она выключена или
+    // совпадает с основной, просто не регистрируем её.
+    if (quickAccelerator && quickAccelerator !== accelerator) {
+      try {
+        quickHotkeyRegistered = globalShortcut.register(quickAccelerator, () => {
+          triggerPriceCheck('hotkey-quick', { quick: true }).catch((error) => log('quick hotkey check error', String(error)));
+        });
+        if (!quickHotkeyRegistered) {
+          quickHotkeyError = `Не удалось занять комбинацию ${quickHotkeyLabel(quickAccelerator)}: её уже использует другая программа.`;
+        }
+      } catch (error) {
+        quickHotkeyError = `Некорректная горячая клавиша быстрой проверки: ${String(error.message || error)}`;
+      }
+    }
+    broadcast('app:hotkey', {
+      registered: hotkeyRegistered,
+      error: hotkeyError,
+      hotkey: accelerator,
+      label: hotkeyLabel(accelerator),
+      quickRegistered: quickHotkeyRegistered,
+      quickError: quickHotkeyError,
+      quickHotkey: quickAccelerator,
+      quickLabel: quickHotkeyLabel(quickAccelerator),
+    });
     refreshTray();
     return hotkeyRegistered;
   }
@@ -1029,9 +1108,21 @@ function main() {
   async function handleSettingsUpdate(patch) {
     const clean = validatePatch(patch);
     const before = settings.getAll();
+    if (clean.hotkey !== undefined || clean.quickHotkey !== undefined) {
+      const nextHotkey = clean.hotkey ?? before.hotkey;
+      const nextQuick = clean.quickHotkey ?? before.quickHotkey;
+      // Одна комбинация не может обслуживать два действия: быстрая проверка
+      // выключается, если пользователь выбрал её же как основную.
+      if (nextQuick && nextQuick === nextHotkey) clean.quickHotkey = '';
+    }
     const updated = settings.update(clean);
     if (clean.launchAtLogin !== undefined) applyLoginSetting();
-    if (clean.hotkey !== undefined && clean.hotkey !== before.hotkey) registerHotkey();
+    if (
+      (clean.hotkey !== undefined && clean.hotkey !== before.hotkey) ||
+      (clean.quickHotkey !== undefined && clean.quickHotkey !== before.quickHotkey)
+    ) {
+      registerHotkey();
+    }
     if (clean.opacity !== undefined) {
       if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.setOpacity(updated.opacity);
     }
@@ -1044,7 +1135,13 @@ function main() {
       overlayState.settings = overlaySettings();
       pushOverlayState();
     }
-    const payload = { settings: updated, hotkeyRegistered, hotkeyError };
+    const payload = {
+      settings: updated,
+      hotkeyRegistered,
+      hotkeyError,
+      quickHotkeyRegistered,
+      quickHotkeyError,
+    };
     broadcast('settings:changed', payload);
     refreshTray();
     return payload;
@@ -1310,6 +1407,8 @@ function main() {
         status,
         hotkeyRegistered,
         hotkeyError,
+        quickHotkeyRegistered,
+        quickHotkeyError,
         history: history.getAll(),
         game: { active: gameActive, available: Boolean(native.available) },
         version: PACKAGE_VERSION,
@@ -1317,6 +1416,7 @@ function main() {
         platform: process.platform,
         options: {
           hotkeys: HOTKEY_OPTIONS,
+          quickHotkeys: QUICK_HOTKEY_OPTIONS,
           positions: [...POSITIONS],
           captureModes: [...CAPTURE_MODES],
           hideDelays: [...HIDE_DELAYS].sort((a, b) => a - b),
@@ -1344,8 +1444,8 @@ function main() {
     ipcMain.handle('stash:get', () => stashPayload());
     ipcMain.handle('stash:action', (_event, action) => applyStashAction(action));
     ipcMain.handle('stash:export', (_event, format) => exportStash(format));
-    ipcMain.handle('check:clipboard', async () => {
-      return triggerPriceCheck('manual', { manualClipboard: true });
+    ipcMain.handle('check:clipboard', async (_event, options) => {
+      return triggerPriceCheck('manual', { manualClipboard: true, quick: Boolean(options?.quick) });
     });
     ipcMain.handle('app:open-trade', (_event, arg) => {
       const url = buildTradeUrl(arg);
@@ -1696,6 +1796,9 @@ function main() {
   async function initialize() {
     const userData = app.getPath('userData');
     settings = new SettingsStore(path.join(userData, 'settings.json'));
+    if (settings.get('quickHotkey') && settings.get('quickHotkey') === settings.get('hotkey')) {
+      settings.update({ quickHotkey: '' });
+    }
     history = new HistoryStore(path.join(userData, 'history.json'));
     stashStore = new StashStore(path.join(userData, 'stash.json'));
     advisorStore = new AdvisorStore(path.join(userData, 'advisor.json'));

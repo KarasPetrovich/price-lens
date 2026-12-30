@@ -46,6 +46,8 @@
     hotkeyRegistered: false,
     hotkeyError: null,
     hotkeyLabel: 'Ctrl + D',
+    quickHotkeyRegistered: false,
+    quickHotkeyError: null,
     version: '1.0.0',
     isPackaged: false,
     view: 'overview',
@@ -169,6 +171,14 @@
     return state.hotkeyLabel || 'Ctrl + D';
   }
 
+  function quickHotkeyLabelFromState() {
+    if (state.settings?.quickHotkey && state.options?.quickHotkeys) {
+      const found = state.options.quickHotkeys.find((entry) => entry.id === state.settings.quickHotkey);
+      if (found) return found.label;
+    }
+    return '';
+  }
+
   function mainCurrency(quote) {
     const name = String(quote.name || '').toLowerCase();
     if (name === 'divine orb' && Number.isFinite(quote.divineValue)) return 'divine';
@@ -193,7 +203,8 @@
     return Number.isFinite(value) ? value : null;
   }
 
-  function marketModeLabel(mode) {
+  function marketModeLabel(mode, quick = false) {
+    if (quick) return 'быстрая · по базе';
     if (mode === 'exact') return 'точно по статам';
     if (mode === 'similar') return 'похожие по статам';
     return 'по базе';
@@ -279,9 +290,11 @@
     if (chip) chip.textContent = auto ? 'Автокопирование' : 'Чтение буфера';
     const hint = $('#hero-hint');
     if (hint) {
-      hint.textContent = auto
+      const base = auto
         ? 'Наведите курсор на предмет в игре и нажмите сочетание — Price Lens отправит в игру одно Ctrl+C и покажет цену.'
         : `Скопируйте предмет в игре через Ctrl+C, затем нажмите ${label} — Price Lens прочитает буфер и покажет цену.`;
+      const quick = quickHotkeyLabelFromState();
+      hint.textContent = quick ? `${base} Быстрая проверка по базе — ${quick}.` : base;
     }
   }
 
@@ -786,9 +799,11 @@
       return;
     }
     const foundCount = state.history.filter((entry) => entry.found).length;
+    const reserveCount = state.history.filter((entry) => entry.market?.reserve).length;
     let html =
       '<div class="history-summary">' +
       `<span>Всего проверок: <b>${count}</b></span><span>·</span><span>с ценой: <b>${foundCount}</b></span><span>·</span><span>без оценки: <b>${count - foundCount}</b></span>` +
+      (reserveCount ? `<span>·</span><span>резерв: <b>${reserveCount}</b></span>` : '') +
       '</div><div class="history-list">';
     state.history.forEach((entry) => {
       const quote = entry.quote;
@@ -816,12 +831,22 @@
       } else if (market) {
         const low = marketEdgeValue(market, priceCurrency, 'low');
         const high = marketEdgeValue(market, priceCurrency, 'high');
-        if (low != null && high != null) {
-          secondParts.push(`≈ ${formatNumber(low, 'mini')}–${formatNumber(high, 'mini')} ${currencyLabel(priceCurrency)}`);
+        if (market.reserve) {
+          secondParts.push(
+            market.reserveKind === 'base'
+              ? `резерв по базе · ${formatInteger(market.reserveSamples)} пров.`
+              : 'резерв по истории предмета'
+          );
+          const savedAt = formatEntryTime(market.reserveAsOf);
+          if (savedAt) secondParts.push(`сохранено ${savedAt}`);
+        } else {
+          if (low != null && high != null) {
+            secondParts.push(`≈ ${formatNumber(low, 'mini')}–${formatNumber(high, 'mini')} ${currencyLabel(priceCurrency)}`);
+          }
+          secondParts.push(
+            `${formatInteger(market.sampleCount)} ${plural(market.sampleCount, 'предложение', 'предложения', 'предложений')}`
+          );
         }
-        secondParts.push(
-          `${formatInteger(market.sampleCount)} ${plural(market.sampleCount, 'предложение', 'предложения', 'предложений')}`
-        );
       }
       const trend = quote ? trendClass(quote.trend) : '';
       const missingLabel =
@@ -856,7 +881,7 @@
         (entry.league ? `<i></i><span>${esc(entry.league)}</span>` : '') +
         (entry.variantUncertain ? '<i></i><span>вариант базы не определён</span>' : '') +
         (market
-          ? `<i></i><span>${esc(marketModeLabel(market.mode))}${market.statCount ? (market.mode === 'similar' ? ` · не менее ${market.minMatched} из ${market.statCount}` : market.mode === 'exact' ? ` · ${market.statCount} из ${market.statCount}` : '') : ''}</span>`
+          ? `<i></i><span>${esc(market.reserve ? (market.reserveKind === 'base' ? 'резерв · история базы' : 'резерв · история предмета') : marketModeLabel(market.mode, market.quick))}${!market.reserve && market.statCount ? (market.mode === 'similar' ? ` · не менее ${market.minMatched} из ${market.statCount}` : market.mode === 'exact' ? ` · ${market.statCount} из ${market.statCount}` : '') : ''}</span>`
           : '') +
         '</div></div>' +
         (priceQuote
@@ -865,7 +890,7 @@
         (trend
           ? `<div class="history-trend ${trend}">${trend === 'up' ? '▲' : trend === 'down' ? '▼' : '■'} ${esc(formatSignedPercent(quote.trend))}</div>`
           : market
-            ? `<div class="history-trend market">${esc(market.statCount ? (market.mode === 'similar' ? `≥ ${market.minMatched} стат.` : market.mode === 'exact' ? `${market.statCount} стат.` : 'база') : 'база')}</div>`
+            ? `<div class="history-trend market">${esc(market.reserve ? 'резерв' : market.quick ? 'быстрая' : market.statCount ? (market.mode === 'similar' ? `≥ ${market.minMatched} стат.` : market.mode === 'exact' ? `${market.statCount} стат.` : 'база') : 'база')}</div>`
             : '<div class="history-trend"></div>') +
         `<button class="history-trade" type="button" data-history-trade="${esc(entry.id)}" title="Открыть похожие предложения в официальной торговле">${ICON_EXTERNAL}<span>Торговля</span></button>` +
         '</div>';
@@ -905,6 +930,13 @@
     const options = state.options;
     if (!options) return;
     fillSelect($('#set-hotkey'), options.hotkeys.map((entry) => ({ value: entry.id, label: entry.label })));
+    fillSelect(
+      $('#set-quick-hotkey'),
+      (options.quickHotkeys || [{ id: '', label: 'Выключена' }, ...options.hotkeys]).map((entry) => ({
+        value: entry.id,
+        label: entry.label,
+      }))
+    );
     fillSelect($('#set-position'), [
       { value: 'cursor', label: 'Рядом с курсором' },
       { value: 'right', label: 'Справа по центру экрана' },
@@ -931,6 +963,7 @@
     if (league) league.value = s.league;
     const simple = {
       '#set-hotkey': s.hotkey,
+      '#set-quick-hotkey': s.quickHotkey ?? '',
       '#set-position': s.position,
       '#set-scale': s.overlayScale,
       '#set-delay': s.hideDelaySeconds,
@@ -943,6 +976,11 @@
     if (opacity) opacity.value = String(Math.round(Number(s.opacity) * 100));
     const output = $('#opacity-output');
     if (output) output.textContent = `${Math.round(Number(s.opacity) * 100)}%`;
+    const quickWarning = $('#quick-hotkey-warning');
+    if (quickWarning) {
+      quickWarning.hidden = !state.quickHotkeyError;
+      quickWarning.textContent = state.quickHotkeyError || '';
+    }
     $$('input[type="radio"][data-setting="captureMode"]').forEach((radio) => {
       radio.checked = radio.value === s.captureMode;
     });
@@ -976,6 +1014,8 @@
         state.settings = result.settings;
         state.hotkeyRegistered = Boolean(result.hotkeyRegistered);
         state.hotkeyError = result.hotkeyError || null;
+        state.quickHotkeyRegistered = Boolean(result.quickHotkeyRegistered);
+        state.quickHotkeyError = result.quickHotkeyError || null;
       }
       setSaveIndicator('saved');
       applySettingsToControls();
@@ -1004,6 +1044,8 @@
     state.settings = payload.settings;
     state.hotkeyRegistered = Boolean(payload.hotkeyRegistered);
     state.hotkeyError = payload.hotkeyError || null;
+    state.quickHotkeyRegistered = Boolean(payload.quickHotkeyRegistered);
+    state.quickHotkeyError = payload.quickHotkeyError || null;
     state.leagueOptionsKey = '';
     applySettingsToControls();
     renderStatus();
@@ -1029,20 +1071,22 @@
     }
   }
 
-  async function manualClipboardCheck(button) {
+  async function manualClipboardCheck(button, quick = false) {
     if (button?.disabled) return;
     const original = button ? button.innerHTML : '';
     if (button) {
       button.disabled = true;
       button.classList.add('is-busy');
-      if (button.id === 'btn-check-clipboard') {
-        button.innerHTML = `${ICON_REFRESH}<span>Проверяем…</span>`;
+      if (button.id === 'btn-check-clipboard' || button.id === 'btn-check-clipboard-quick') {
+        button.innerHTML = `${ICON_REFRESH}<span>${quick ? 'Быстрая проверка…' : 'Проверяем…'}</span>`;
       }
     }
     try {
-      const result = await api.checkClipboard();
-      if (result?.ok && result.found) {
-        showToast('Карточка с ценой показана в оверлее.', 'success');
+      const result = await api.checkClipboard({ quick });
+      if (result?.ok && result.found && result.market?.reserve) {
+        showToast('Trade2 просит подождать — показана резервная оценка из истории.', 'info');
+      } else if (result?.ok && result.found) {
+        showToast(quick ? 'Быстрая проверка по базе показана в оверлее.' : 'Карточка с ценой показана в оверлее.', 'success');
       } else if (result?.ok) {
         showToast('Карточка показана в оверлее: готовой рыночной цены для предмета нет.', 'info');
       } else if (result?.busy) {
@@ -1128,6 +1172,7 @@
     });
 
     $('#btn-check-clipboard')?.addEventListener('click', (event) => manualClipboardCheck(event.currentTarget));
+    $('#btn-check-clipboard-quick')?.addEventListener('click', (event) => manualClipboardCheck(event.currentTarget, true));
     $('#btn-clear-history')?.addEventListener('click', openConfirmModal);
     $('#modal-cancel')?.addEventListener('click', closeConfirmModal);
     $('#modal-confirm')?.addEventListener('click', async () => {
@@ -1238,6 +1283,8 @@
       state.hotkeyRegistered = Boolean(payload.registered);
       state.hotkeyError = payload.error || null;
       if (payload.label) state.hotkeyLabel = payload.label;
+      state.quickHotkeyRegistered = Boolean(payload.quickRegistered);
+      state.quickHotkeyError = payload.quickError || null;
       updateHero();
       renderStatus();
     });
@@ -1255,6 +1302,8 @@
       state.game = data.game || state.game;
       state.hotkeyRegistered = Boolean(data.hotkeyRegistered);
       state.hotkeyError = data.hotkeyError || null;
+      state.quickHotkeyRegistered = Boolean(data.quickHotkeyRegistered);
+      state.quickHotkeyError = data.quickHotkeyError || null;
       state.version = data.version || state.version;
       state.isPackaged = Boolean(data.isPackaged);
       const aboutVersion = $('#about-version');

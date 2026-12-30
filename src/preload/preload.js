@@ -31,7 +31,7 @@ contextBridge.exposeInMainWorld('priceLens', {
   stashAction: (action) => ipcRenderer.invoke('stash:action', action),
   exportStash: (format) => ipcRenderer.invoke('stash:export', format),
   onStash: (callback) => subscribe('stash:changed', callback),
-  checkClipboard: () => ipcRenderer.invoke('check:clipboard'),
+  checkClipboard: (options) => ipcRenderer.invoke('check:clipboard', options || {}),
   openTrade: (arg) => ipcRenderer.invoke('app:open-trade', arg),
   openSource: () => ipcRenderer.invoke('app:open-source'),
   quit: () => ipcRenderer.invoke('app:quit'),

@@ -833,3 +833,202 @@ test('по умолчанию выборка 30 предложений, они �
   assert.equal(result.fetchedCount, 30);
   assert.equal(result.totalListings, 45);
 });
+
+test('быстрая проверка делает один поиск по базе без статов, DPS и свежести', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rows = Array.from({ length: 15 }, (_, index) =>
+    listingRow({ id: `quick-${index}`, price: 1 + index * 0.1, currency: 'divine', seller: `seller-${index}` })
+  );
+  const provider = makeProvider({
+    search: () => ({ id: 'quick-query', total: 15, result: rows.map((row) => row.id) }),
+    fetch: ({ ids }) => ({ result: rows.slice(0, ids.length) }),
+  });
+  const service = makeService(provider, { dataDir: dir });
+  const result = await service.estimate(mods(), { mode: 'fast' });
+
+  assert.equal(result.found, true);
+  assert.equal(result.quick, true);
+  assert.equal(result.mode, 'base');
+  assert.equal(result.sampleCount, 10, 'быстрая проверка читает не больше десяти предложений');
+  assert.equal(result.sampleSize, 10);
+  assert.match(result.notice, /Быстрая проверка/);
+  assert.equal(provider.calls.search.length, 1, 'цепочка fallback не запускается');
+  assert.equal(provider.calls.fetch.length, 1);
+  assert.equal(provider.calls.fetch[0].ids.length, 10);
+  const query = provider.calls.search[0].payload.query;
+  assert.equal(query.type, 'Test Bow');
+  assert.equal(query.filters.type_filters.filters.rarity.option, 'rare');
+  assert.equal(query.stats, undefined, 'статы в быстром режиме не отправляются');
+  assert.equal(query.filters.equipment_filters, undefined, 'DPS/защита не отправляются');
+  assert.equal(query.filters.trade_filters, undefined, 'свежесть не ограничивается');
+  const quickHistory = JSON.parse(fs.readFileSync(path.join(dir, 'market-history.json'), 'utf8'));
+  const quickRecord = Object.values(quickHistory.items)[0];
+  assert.equal(quickRecord.quickPoints.length, 1, 'быстрая оценка сохраняется отдельно');
+  assert.equal(quickRecord.points.length, 0, 'быстрая оценка не попадает в точные наблюдения');
+});
+
+test('кэш разделяет быструю и полную проверки', async () => {
+  const row = listingRow({ id: 'cached', price: 2, currency: 'divine', hashes: HASHES_ALL });
+  const provider = makeProvider({
+    search: () => ({ id: 'q', total: 1, result: ['cached'] }),
+    fetch: () => ({ result: [row] }),
+  });
+  const service = makeService(provider);
+  const quick = await service.estimate(mods(), { mode: 'fast' });
+  assert.equal(quick.quick, true);
+  const full = await service.estimate(mods());
+  assert.equal(full.quick, false);
+  assert.equal(full.mode, 'exact');
+  assert.equal(provider.calls.search.length, 2, 'полная проверка не получила быстрый результат из кэша');
+  const again = await service.estimate(mods());
+  assert.equal(again.cached, true);
+  assert.equal(provider.calls.search.length, 2);
+});
+
+test('при лимите Trade2 возвращается последняя сохранённая оценка этого предмета', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rows = [
+    listingRow({ id: 'h1', price: 2, currency: 'divine', seller: 'A', hashes: HASHES_ALL }),
+    listingRow({ id: 'h2', price: 4, currency: 'divine', seller: 'B', hashes: HASHES_ALL }),
+  ];
+  const firstProvider = makeProvider({
+    search: () => ({ id: 'q1', total: 2, result: ['h1', 'h2'] }),
+    fetch: () => ({ result: rows }),
+  });
+  const first = makeService(firstProvider, { dataDir: dir });
+  const initial = await first.estimate(mods());
+  assert.equal(initial.found, true);
+  assert.equal(initial.divineValue, 3);
+
+  const limitedProvider = makeProvider({
+    search: () => {
+      throw new ProviderError('Rate limit exceeded', { code: 'RATE_LIMITED', status: 429, retryAfterMs: 600000 });
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const limited = makeService(limitedProvider, { dataDir: dir });
+  const result = await limited.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.reserve, true);
+  assert.equal(result.reserveKind, 'exact');
+  assert.equal(result.rateLimited, true);
+  assert.equal(result.retryAfterMs, 600000);
+  assert.equal(result.divineValue, 3, 'используется сохранённая медиана, а не выдуманная цена');
+  assert.equal(result.lowDivineValue, initial.lowDivineValue);
+  assert.equal(result.highDivineValue, initial.highDivineValue);
+  assert.equal(result.reserveSamples, 1);
+  assert.match(result.notice, /ограничил частоту/);
+  assert.match(result.notice, /сохранённая оценка/);
+  assert.match(result.notice, /600 с/);
+  assert.equal(limitedProvider.calls.search.length, 1, 'после лимита цепочка не продолжается');
+  assert.equal(limitedProvider.calls.fetch.length, 0);
+  const history = JSON.parse(fs.readFileSync(path.join(dir, 'market-history.json'), 'utf8'));
+  const records = Object.values(history.items);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].points.length, 1, 'резервная оценка не добавляет точку в историю');
+});
+
+test('если предмет ещё не проверялся, резерв считается по истории его базы и редкости', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  const point = (divineValue, at, league = 'Test League', mode = 'base') => ({
+    at: new Date(at).toISOString(),
+    league,
+    divineValue,
+    lowDivineValue: divineValue * 0.8,
+    highDivineValue: divineValue * 1.2,
+    sampleCount: 10,
+    mode,
+  });
+  const history = {
+    schema: 1,
+    items: {
+      fpA: { baseType: 'Test Bow', rarity: 'rare', points: [point(2, now - 60000)] },
+      // Быстрая оценка хранится в quickPoints и тоже годится для резерва по базе.
+      fpB: { baseType: 'Test Bow', rarity: 'rare', points: [], quickPoints: [{ ...point(4, now - 30000), quick: true }] },
+      // Точная оценка дорогого предмета с редкими статами не является ценой базы.
+      fpExact: { baseType: 'Test Bow', rarity: 'rare', points: [point(150, now - 20000, 'Test League', 'exact')] },
+      fpOtherBase: { baseType: 'Other Bow', rarity: 'rare', points: [point(100, now - 10000)] },
+      fpUnique: { baseType: 'Test Bow', rarity: 'unique', points: [point(1000, now - 10000)] },
+      fpOld: { baseType: 'Test Bow', rarity: 'rare', points: [point(999, now - 30 * 24 * 60 * 60 * 1000)] },
+      fpOtherLeague: { baseType: 'Test Bow', rarity: 'rare', points: [point(777, now - 10000, 'Other League')] },
+    },
+  };
+  const historyPath = path.join(dir, 'market-history.json');
+  fs.writeFileSync(historyPath, JSON.stringify(history), 'utf8');
+  const before = fs.readFileSync(historyPath, 'utf8');
+
+  const provider = makeProvider({
+    search: () => {
+      throw new ProviderError('Rate limit exceeded', { code: 'RATE_LIMITED', status: 429, retryAfterMs: 300000 });
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const service = makeService(provider, { dataDir: dir });
+  const result = await service.estimate(mods());
+
+  assert.equal(result.found, true);
+  assert.equal(result.reserve, true);
+  assert.equal(result.reserveKind, 'base');
+  assert.equal(result.divineValue, 3, 'медиана двух подходящих проверок');
+  assert.equal(result.lowDivineValue, 2.5);
+  assert.equal(result.highDivineValue, 3.5);
+  assert.equal(result.reserveSamples, 2);
+  assert.match(result.notice, /базы «Test Bow» \(2\)/);
+  assert.match(result.notice, /300 с/);
+  assert.equal(fs.readFileSync(historyPath, 'utf8'), before, 'резерв не меняет файл истории');
+});
+
+test('быстрая оценка хранится отдельно: точный резерв берёт точную цену, базовый — быструю', async (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const exactRow = listingRow({ id: 'exact', price: 150, currency: 'divine', hashes: HASHES_ALL });
+  const quickRows = [
+    listingRow({ id: 'q1', price: 0.02, currency: 'divine', seller: 'Q1' }),
+    listingRow({ id: 'q2', price: 0.04, currency: 'divine', seller: 'Q2' }),
+  ];
+  const provider = makeProvider({
+    search: ({ payload }) =>
+      payload.query.stats
+        ? { id: 'exact-query', total: 1, result: ['exact'] }
+        : { id: 'quick-query', total: 2, result: ['q1', 'q2'] },
+    fetch: ({ ids }) => ({ result: ids.includes('exact') ? [exactRow] : quickRows }),
+  });
+  const service = makeService(provider, { dataDir: dir });
+  const full = await service.estimate(mods());
+  const quick = await service.estimate(mods(), { mode: 'fast' });
+  assert.equal(full.divineValue, 150);
+  assert.equal(quick.divineValue, 0.03);
+  assert.equal(quick.tracking, undefined, 'быстрая проверка не показывает дельту к точной');
+
+  const history = JSON.parse(fs.readFileSync(path.join(dir, 'market-history.json'), 'utf8'));
+  const record = Object.values(history.items).find((entry) => Array.isArray(entry.points) && entry.points.length === 1);
+  assert.equal(record.points[0].divineValue, 150);
+  assert.equal(record.quickPoints.length, 1);
+  assert.equal(record.quickPoints[0].divineValue, 0.03);
+
+  const limitedProvider = makeProvider({
+    search: () => {
+      throw new ProviderError('Rate limit exceeded', { code: 'RATE_LIMITED', status: 429, retryAfterMs: 600000 });
+    },
+    fetch: () => ({ result: [] }),
+  });
+  const limited = makeService(limitedProvider, { dataDir: dir });
+  const exactReserve = await limited.estimate(mods());
+  assert.equal(exactReserve.found, true);
+  assert.equal(exactReserve.reserveKind, 'exact');
+  assert.equal(exactReserve.divineValue, 150, 'точной резерв не подменяется быстрой базовой оценкой');
+
+  const otherBow = mods(
+    ['Item Class: Bows', 'Rarity: Rare', 'Other Song', 'Test Bow', '--------', 'Item Level: 80', '--------', '+80 to maximum Life'].join('\n')
+  );
+  const baseReserve = await limited.estimate(otherBow);
+  assert.equal(baseReserve.found, true);
+  assert.equal(baseReserve.reserveKind, 'base');
+  assert.equal(baseReserve.divineValue, 0.03, 'базовый резерв использует быструю оценку, но не точную цену дорогого предмета');
+  assert.match(baseReserve.notice, /\b1\b/);
+});

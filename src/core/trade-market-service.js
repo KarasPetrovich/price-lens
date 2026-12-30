@@ -24,6 +24,9 @@ const MIN_OUTLIER_SAMPLE = 5;
 const OUTLIER_LOW_FACTOR = 0.35;
 const OUTLIER_HIGH_FACTOR = 3;
 const EQUIPMENT_FACTOR = 0.9;
+const QUICK_SAMPLE_SIZE = 10;
+const QUICK_HISTORY_POINTS = 10;
+const RESERVE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const DEFAULT_HISTORY_POINTS = 20;
 const DEFAULT_HISTORY_ITEMS = 100;
 const SNAPSHOT_SCHEMA = 1;
@@ -34,6 +37,13 @@ function asIso(value) {
   if (value instanceof Date) return value.toISOString();
   const date = new Date(value ?? Date.now());
   return Number.isFinite(date.getTime()) ? date.toISOString() : new Date().toISOString();
+}
+
+/** Последняя метка наблюдения в записи истории (полные точки или быстрые). */
+function latestTrackingTime(record) {
+  const full = Array.isArray(record?.points) && record.points.length ? record.points[record.points.length - 1]?.at : null;
+  const quick = Array.isArray(record?.quickPoints) && record.quickPoints.length ? record.quickPoints[record.quickPoints.length - 1]?.at : null;
+  return Math.max(Date.parse(full || '') || 0, Date.parse(quick || '') || 0);
 }
 
 function toFinite(value) {
@@ -236,7 +246,12 @@ class TradeMarketService {
   constructor(options = {}) {
     this.dataDir = options.dataDir || null;
     this.priceService = options.priceService || null;
-    this.provider = options.provider || createPoeTradeProvider();
+    this.provider =
+      options.provider ||
+      createPoeTradeProvider({
+        // Блокировка после 429 переживает перезапуск: не тратим лимит впустую.
+        statePath: this.dataDir ? path.join(this.dataDir, 'trade-rate-limit.json') : undefined,
+      });
     this.getLeague = typeof options.getLeague === 'function' ? options.getLeague : () => options.league || this.league || 'Standard';
     this.metaTtlMs = options.metaTtlMs ?? META_TTL_MS;
     this.sampleSize = Math.max(FETCH_BATCH_SIZE, Math.min(40, Number(options.sampleSize) || DEFAULT_SAMPLE_SIZE));
@@ -442,6 +457,15 @@ class TradeMarketService {
     return attempts;
   }
 
+  /**
+   * Быстрая проверка: ровно один поиск по базе и редкости. Не использует
+   * статы, DPS/защиту и фильтр свежести, зато тратит один поисковый запрос
+   * вместо цепочки из нескольких — это запасной вариант при плотном лимите.
+   */
+  _quickAttempts() {
+    return [{ mode: 'base', groupType: 'and', minMatched: 0, filters: [], numeric: false, fresh: false, quick: true }];
+  }
+
   async _fetchSamples(ids, queryId, lang) {
     const rows = [];
     for (let offset = 0; offset < ids.length; offset += FETCH_BATCH_SIZE) {
@@ -550,7 +574,7 @@ class TradeMarketService {
     return { listings: kept, removed: rawCount - kept.length, rawCount };
   }
 
-  _estimateKey(item, tradeType, league, mapped, lang) {
+  _estimateKey(item, tradeType, league, mapped, lang, quick = false) {
     const equipment = equipmentFiltersForItem(item);
     const state = [
       item.unidentified ? 'u' : '',
@@ -581,6 +605,7 @@ class TradeMarketService {
       state,
       equipment.hasAny ? JSON.stringify(equipment) : '',
       this.freshness || '',
+      quick ? 'quick' : 'full',
       String(this.sampleSize),
     ].join('|');
     return crypto.createHash('sha1').update(material).digest('hex');
@@ -606,6 +631,149 @@ class TradeMarketService {
       if (oldest === undefined) break;
       this._estimateCache.delete(oldest);
     }
+  }
+
+  /**
+   * Резервная оценка, когда Trade2 временно заблокировал запросы (429).
+   *
+   * Сначала берётся последняя сохранённая оценка этого же предмета (по
+   * отпечатку базы, редкости и статов). Если её нет — медиана последних
+   * проверок предметов той же базы и редкости в той же лиге. Это не свежая
+   * рыночная цена: результат помечается reserve: true и не попадает в
+   * историю наблюдений, чтобы не искажать динамику.
+   */
+  _reserveEstimate(item, { league, lang, tradeType, mapped, ignored, attempt, payload, numericFilters, quick, retryAfterMs, message }) {
+    const history = this._loadTracking();
+    const records = Object.values(history.items || {}).filter((record) => record && Array.isArray(record.points));
+    const nowMs = new Date(asIso(this.now())).getTime();
+    const cutoff = nowMs - RESERVE_MAX_AGE_MS;
+    const edge = (value, fallback) => {
+      const n = Number(value);
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
+    const latestEligible = (record) => {
+      const points = Array.isArray(record.points) ? record.points : [];
+      for (let index = points.length - 1; index >= 0; index--) {
+        const point = points[index];
+        if (!point || point.league !== league || !(Number(point.divineValue) > 0)) continue;
+        const at = Date.parse(point.at || '');
+        if (!Number.isFinite(at) || at < cutoff || at > nowMs + 5 * 60 * 1000) continue;
+        return { point, at };
+      }
+      return null;
+    };
+    // Для резерва «по базе» подходят только базовые наблюдения: полные
+    // проверки в режиме «по базе» и быстрые проверки. Точная оценка дорогого
+    // предмета с редкими статами не должна выдаваться за цену всей базы.
+    const latestBasePoint = (record) => {
+      const candidates = [];
+      const consider = (point) => {
+        if (!point || point.league !== league || !(Number(point.divineValue) > 0)) return;
+        const at = Date.parse(point.at || '');
+        if (!Number.isFinite(at) || at < cutoff || at > nowMs + 5 * 60 * 1000) return;
+        candidates.push({ point, at });
+      };
+      for (const point of record.points || []) if (point && point.mode === 'base') consider(point);
+      for (const point of record.quickPoints || []) consider(point);
+      candidates.sort((a, b) => b.at - a.at);
+      return candidates[0] || null;
+    };
+
+    const fingerprint = this._fingerprint(item, tradeType, league, mapped);
+    const exactRecord = history.items?.[fingerprint];
+    const exact = exactRecord ? latestEligible(exactRecord) : null;
+    let kind = 'exact';
+    let used = [];
+    if (exact) {
+      used = [{ record: exactRecord, point: exact.point, at: exact.at }];
+    } else {
+      kind = 'base';
+      const baseKey = String(tradeType || '').trim().toLowerCase();
+      const rarity = item.rarity || '';
+      for (const record of records) {
+        if (String(record.rarity || '') !== rarity) continue;
+        if (String(record.baseType || '').trim().toLowerCase() !== baseKey) continue;
+        const latest = latestBasePoint(record);
+        if (latest) used.push({ record, ...latest });
+      }
+    }
+    if (!used.length) return null;
+
+    const values = used.map(({ point }) => Number(point.divineValue)).sort((a, b) => a - b);
+    const median = kind === 'exact' ? values[0] : quantile(values, 0.5);
+    const low = kind === 'exact' ? edge(used[0].point.lowDivineValue, median) : quantile(values, 0.25);
+    const high = kind === 'exact' ? edge(used[0].point.highDivineValue, median) : quantile(values, 0.75);
+    const asOf =
+      used
+        .map(({ point }) => point.at)
+        .filter(Boolean)
+        .sort()
+        .at(-1) || asIso(this.now());
+    const asOfMs = Date.parse(asOf);
+    const ageMs = Number.isFinite(asOfMs) ? Math.max(0, nowMs - asOfMs) : null;
+    const rates = this.priceService?.index?.rates || {};
+    const multiplied = (value, rate) => (Number.isFinite(value) && Number(rate) > 0 ? value * Number(rate) : null);
+    const seconds = Math.max(1, Math.ceil((Number(retryAfterMs) || 0) / 1000));
+    const baseText =
+      kind === 'exact'
+        ? 'Показана последняя сохранённая оценка этого предмета из истории Price Lens.'
+        : `Показана резервная оценка по истории проверок базы «${tradeType}» (${used.length}).`;
+    const retryText = Number(retryAfterMs) > 0 ? ` Свежая проверка станет доступна примерно через ${seconds} с.` : '';
+    const reserveSamples =
+      kind === 'exact' ? used[0].record.points.filter((point) => point && point.league === league).length : used.length;
+    const sampleCount = kind === 'exact' ? Math.max(0, Number(used[0].point.sampleCount) || 0) : used.length;
+    const tradePayload = payload || this._buildQuery(item, tradeType, attempt || this._quickAttempts()[0], numericFilters);
+    return {
+      found: true,
+      reserve: true,
+      reserveKind: kind,
+      reserveAsOf: asOf,
+      reserveAgeMs: ageMs,
+      reserveSamples,
+      rateLimited: true,
+      retryAfterMs: Number(retryAfterMs) > 0 ? Math.round(Number(retryAfterMs)) : null,
+      quick: Boolean(quick),
+      mode: kind === 'exact' ? used[0].point.mode || 'base' : 'base',
+      source: 'pathofexile.com/trade2',
+      league,
+      language: lang,
+      rarity: item.rarity,
+      baseType: tradeType,
+      name: item.name || '',
+      tradeType,
+      icon: '',
+      fetchedAt: asOf,
+      divineValue: median,
+      exaltedValue: multiplied(median, rates.exalted),
+      chaosValue: multiplied(median, rates.chaos),
+      primaryValue: median,
+      lowDivineValue: low,
+      highDivineValue: high,
+      lowExaltedValue: multiplied(low, rates.exalted),
+      highExaltedValue: multiplied(high, rates.exalted),
+      lowChaosValue: multiplied(low, rates.chaos),
+      highChaosValue: multiplied(high, rates.chaos),
+      rates: { exalted: Number(rates.exalted) || null, chaos: Number(rates.chaos) || null },
+      sampleCount,
+      fetchedCount: 0,
+      rawSampleCount: 0,
+      outliersRemoved: 0,
+      sampleSize: quick ? Math.min(QUICK_SAMPLE_SIZE, this.sampleSize) : this.sampleSize,
+      freshness: null,
+      appliedFilters: { equipment: {}, type: {}, freshness: null, numeric: false },
+      cached: false,
+      totalListings: null,
+      statCount: mapped.length,
+      matchedStatCount: 0,
+      minMatched: 0,
+      totalModLines: mapped.length + ignored.length,
+      ignoredMods: ignored,
+      stats: mapped.map(({ raw, statId, template, value, group }) => ({ raw, statId, template, value, group })),
+      tradeUrl: this._buildTradeUrl(lang, league, tradePayload),
+      fingerprint,
+      message: message || '',
+      notice: `Trade2 временно ограничил частоту запросов. ${baseText} Она может отличаться от текущего рынка.${retryText}`,
+    };
   }
 
   _loadTracking() {
@@ -648,6 +816,33 @@ class TradeMarketService {
       rarity: snapshot.rarity || '',
       points: [],
     };
+    // Быстрая оценка по базе хранится отдельно от точных наблюдений: она
+    // полезна как ориентир для резерва «по базе», но не должна влиять на
+    // дельту к прошлой проверке или вытеснять точные точки из лимита 20.
+    if (snapshot.quick) {
+      const quickPoints = Array.isArray(record.quickPoints) ? record.quickPoints : [];
+      quickPoints.push({
+        at: snapshot.fetchedAt,
+        league: snapshot.league,
+        divineValue: snapshot.divineValue,
+        lowDivineValue: snapshot.lowDivineValue,
+        highDivineValue: snapshot.highDivineValue,
+        sampleCount: snapshot.sampleCount,
+        mode: 'base',
+        quick: true,
+      });
+      record.quickPoints = quickPoints.slice(-QUICK_HISTORY_POINTS);
+      history.items[fingerprint] = record;
+      const keys = Object.keys(history.items);
+      if (keys.length > DEFAULT_HISTORY_ITEMS) {
+        keys
+          .sort((a, b) => latestTrackingTime(history.items[a]) - latestTrackingTime(history.items[b]))
+          .slice(0, keys.length - DEFAULT_HISTORY_ITEMS)
+          .forEach((key) => delete history.items[key]);
+      }
+      this._saveTracking();
+      return null;
+    }
     const previous = [...record.points].reverse().find((point) => point.league === snapshot.league && point.divineValue > 0);
     const deltaPercent =
       previous && previous.divineValue > 0
@@ -754,12 +949,14 @@ class TradeMarketService {
 
     const { mapped, ignored } = mapItemStats(item, statsCatalog, itemCategory);
     const numericFilters = equipmentFiltersForItem(item);
-    const cacheKey = this._estimateKey(item, tradeType, league, mapped, lang);
+    const quick = options.mode === 'fast' || options.quick === true;
+    const cacheKey = this._estimateKey(item, tradeType, league, mapped, lang, quick);
     if (!options.force) {
       const cached = this._cachedEstimate(cacheKey);
       if (cached) return cached;
     }
-    const attempts = this._attempts(mapped, numericFilters.hasAny);
+    const attempts = quick ? this._quickAttempts() : this._attempts(mapped, numericFilters.hasAny);
+    const sampleLimit = quick ? Math.min(QUICK_SAMPLE_SIZE, this.sampleSize) : this.sampleSize;
     let lastPayload = null;
     let lastSearch = null;
     let lastReason = 'market_no_listings';
@@ -772,6 +969,24 @@ class TradeMarketService {
       try {
         searchRes = await this.provider.search(league, payload, lang);
       } catch (error) {
+        // Лимит Trade2: вместо ожидания 600 секунд показываем сохранённую
+        // оценку этого предмета или похожих предметов той же базы.
+        if (error?.code === 'RATE_LIMITED') {
+          const reserved = this._reserveEstimate(item, {
+            league,
+            lang,
+            tradeType,
+            mapped,
+            ignored,
+            attempt,
+            payload,
+            numericFilters,
+            quick,
+            retryAfterMs: error.retryAfterMs,
+            message: error.message,
+          });
+          if (reserved) return reserved;
+        }
         // Неизвестный базовый тип не имеет смысла повторять в других режимах.
         if (
           error?.code === 'RATE_LIMITED' ||
@@ -815,9 +1030,25 @@ class TradeMarketService {
 
       let rows;
       try {
-        const ids = searchRes.result.slice(0, this.sampleSize);
+        const ids = searchRes.result.slice(0, sampleLimit);
         rows = await this._fetchSamples(ids, searchRes.id, lang);
       } catch (error) {
+        if (error?.code === 'RATE_LIMITED') {
+          const reserved = this._reserveEstimate(item, {
+            league,
+            lang,
+            tradeType,
+            mapped,
+            ignored,
+            attempt,
+            payload,
+            numericFilters,
+            quick,
+            retryAfterMs: error.retryAfterMs,
+            message: error.message,
+          });
+          if (reserved) return reserved;
+        }
         lastReason = this._errorReason(error);
         return this._emptyResult(item, league, lang, lastReason, {
           message: error?.message || '',
@@ -840,7 +1071,7 @@ class TradeMarketService {
 
       const trimmed = this._trimOutliers(listings);
       const aggregate = this._aggregate(trimmed.listings);
-      const accepted = trimmed.listings.slice(0, this.sampleSize);
+      const accepted = trimmed.listings.slice(0, sampleLimit);
       const averageMatched =
         mapped.length === 0
           ? 0
@@ -867,7 +1098,8 @@ class TradeMarketService {
         fetchedCount: rows.length,
         rawSampleCount: trimmed.rawCount,
         outliersRemoved: trimmed.removed,
-        sampleSize: this.sampleSize,
+        sampleSize: sampleLimit,
+        quick: Boolean(quick),
         freshness: attempt.fresh ? this.freshness || null : null,
         appliedFilters: {
           equipment: attempt.numeric ? numericFilters.equipment : {},
@@ -894,7 +1126,12 @@ class TradeMarketService {
         fingerprint: this._fingerprint(item, tradeType, league, mapped),
         ...(metaError ? { warning: 'Справочник статов недоступен, использован поиск без модификаторов.' } : {}),
       };
-      if (result.mode === 'base' && mapped.length > 0) {
+      if (quick) {
+        result.notice =
+          mapped.length > 0
+            ? 'Быстрая проверка: учтены только база и редкость, статы и свежесть не фильтровались.'
+            : 'Быстрая проверка: учтены только база и редкость.';
+      } else if (result.mode === 'base' && mapped.length > 0) {
         result.notice = 'Точных и похожих предложений по статам не найдено — оценка только по базе и редкости.';
       } else if (result.mode === 'similar') {
         result.notice = `Точных совпадений по всем статам нет — учтены похожие предложения (не менее ${attempt.minMatched} из ${mapped.length}).`;
@@ -904,7 +1141,10 @@ class TradeMarketService {
             ? 'У предмета нет модификаторов — оценка по базе и редкости.'
             : 'Статы не распознаны — оценка только по базе и редкости.';
       }
-      result.tracking = this._recordTracking(result.fingerprint, result);
+      // Быстрая оценка по базе сохраняется в отдельный список quickPoints:
+      // не искажает дельту точных проверок и не вытесняет их из истории.
+      if (quick) this._recordTracking(result.fingerprint, result);
+      else result.tracking = this._recordTracking(result.fingerprint, result);
       this._rememberEstimate(cacheKey, result);
       return result;
     }
@@ -929,6 +1169,8 @@ module.exports = {
   DEFAULT_SAMPLE_SIZE,
   DEFAULT_FRESHNESS,
   DEFAULT_ESTIMATE_CACHE_MS,
+  QUICK_SAMPLE_SIZE,
+  RESERVE_MAX_AGE_MS,
   equipmentFiltersForItem,
   statFilterForNumbers,
   quantile,

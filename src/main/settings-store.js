@@ -7,6 +7,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   version: 1,
   league: 'auto',
   hotkey: 'CommandOrControl+D',
+  quickHotkey: 'CommandOrControl+Shift+D',
   captureMode: 'auto',
   position: 'cursor',
   hideDelaySeconds: 15,
@@ -15,6 +16,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   showTrend: true,
   showSecondary: true,
   showLiquidity: true,
+  stashCurrency: 'divine',
   onlyInGame: true,
   launchAtLogin: false,
 });

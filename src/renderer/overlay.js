@@ -207,9 +207,11 @@
       );
     }
     const reason =
-      info.reason === 'tab-full'
-        ? 'В активной вкладке достигнут лимит строк — предмет не добавлен. Создайте новую вкладку.'
-        : 'Нет цены — предмет не добавлен в смету.';
+      info.reason === 'reserve'
+        ? 'Оценка из истории не добавлена в смету — нужна свежая проверка Trade2.'
+        : info.reason === 'tab-full'
+          ? 'В активной вкладке достигнут лимит строк — предмет не добавлен. Создайте новую вкладку.'
+          : 'Нет цены — предмет не добавлен в смету.';
     return (
       '<div class="stash-note is-warn">' +
       '<span class="stash-note-tag">ТАЙНИК</span>' +
@@ -298,13 +300,19 @@
     return Number.isFinite(value) ? value : null;
   }
 
-  function marketModeLabel(mode) {
+  function marketModeLabel(mode, quick = false) {
+    if (quick) return 'Быстрая · по базе';
     if (mode === 'exact') return 'Точно по статам';
     if (mode === 'similar') return 'Похожие по статам';
     return 'По базе';
   }
 
+  function reserveModeLabel(market) {
+    return market.reserveKind === 'base' ? 'Резерв · история базы' : 'Резерв · история предмета';
+  }
+
   function marketStatsSummary(market) {
+    if (market.quick) return 'Быстрая проверка: статы не участвовали';
     if (!market.statCount) return 'Статы не распознаны';
     if (market.mode === 'exact') return `Учтено ${market.statCount} из ${market.statCount} статов`;
     if (market.mode === 'similar') return `Учтено не менее ${market.minMatched} из ${market.statCount} статов`;
@@ -325,6 +333,7 @@
       if (filters.freshness) notes.push(`свежесть: ${freshness[filters.freshness] || filters.freshness}`);
     }
     if (Number(market.outliersRemoved) > 0) notes.push(`выбросы: −${formatInteger(market.outliersRemoved)}`);
+    if (market.quick) notes.push('быстрая проверка: 1 запрос');
     if (market.cached) notes.push(`из кэша${market.cacheAgeMs ? ` ${Math.max(1, Math.round(Number(market.cacheAgeMs) / 1000))} с` : ''}`);
     return notes;
   }
@@ -397,6 +406,7 @@
   function resultCard(state) {
     const quote = state.quote;
     const market = state.market && state.market.found ? state.market : null;
+    const reserve = Boolean(market && market.reserve);
     const settings = state.settings || {};
     const rarity = state.item?.rarity || 'unknown';
     const color = rarityColor(rarity);
@@ -411,8 +421,8 @@
       const formatted = formatNumber(mainValue, 'main');
       const sizeClass = formatted.length > 14 ? ' small' : formatted.length > 9 ? ' medium' : '';
       html +=
-        '<div class="price-topline"><span class="eyebrow">Рыночная оценка</span>' +
-        `<span class="market-mode-pill" data-mode="${esc(market.mode || 'base')}">${esc(marketModeLabel(market.mode))}</span></div>`;
+        `<div class="price-topline"><span class="eyebrow">${reserve ? 'Резервная оценка' : 'Рыночная оценка'}</span>` +
+        `<span class="market-mode-pill" data-mode="${esc(reserve ? 'reserve' : market.mode || 'base')}">${esc(reserve ? reserveModeLabel(market) : marketModeLabel(market.mode, market.quick))}</span></div>`;
       html +=
         '<div class="hero-price">' +
         `<span class="amount${sizeClass}">${esc(formatted)}</span>` +
@@ -432,18 +442,32 @@
           marketTrackingHtml(market) +
           '</div>';
       }
-      const info = settings.showLiquidity !== false ? marketLiquidity(market) : null;
-      html += '<div class="data-row">';
-      if (info) {
+      if (reserve) {
+        const age = timeAgo(market.reserveAsOf);
+        const samples = Math.max(0, Number(market.reserveSamples) || 0);
+        const sampleText =
+          market.reserveKind === 'base'
+            ? `История базы · ${formatInteger(samples)} ${plural(samples, 'проверка', 'проверки', 'проверок')}`
+            : 'История предмета';
         html +=
-          '<span class="liquidity">' +
-          `<span class="liq-bars" data-level="${info.level}" aria-hidden="true"><i></i><i></i><i></i></span>` +
-          `<span class="liq-text">${info.html}</span>` +
-          '</span>';
+          '<div class="data-row reserve-data">' +
+          `<span class="reserve-age">${esc([sampleText, age].filter(Boolean).join(' · '))}</span>` +
+          '<span class="category-tag">История Price Lens</span>' +
+          '</div>';
+      } else {
+        const info = settings.showLiquidity !== false ? marketLiquidity(market) : null;
+        html += '<div class="data-row">';
+        if (info) {
+          html +=
+            '<span class="liquidity">' +
+            `<span class="liq-bars" data-level="${info.level}" aria-hidden="true"><i></i><i></i><i></i></span>` +
+            `<span class="liq-text">${info.html}</span>` +
+            '</span>';
+        }
+        html += '<span class="category-tag">Официальная торговля</span>';
+        html += '</div>';
+        html += marketStatsHtml(market);
       }
-      html += '<span class="category-tag">Официальная торговля</span>';
-      html += '</div>';
-      html += marketStatsHtml(market);
     } else if (state.unidentified && Array.isArray(state.unidentified.candidates) && state.unidentified.candidates.length) {
       // Неопознанный уникальный предмет: имя скрыто, известна только база.
       // Показываем возможные уникальные предметы на этой базе и диапазон цен.
@@ -583,10 +607,13 @@
       }
       case 'market_rate_limited': {
         const seconds = Math.max(1, Math.ceil((Number(state.market?.retryAfterMs) || 0) / 1000));
+        const quickKey = state.settings?.quickHotkeyLabel || '';
         return {
           title: 'Торговля просит подождать',
-          text: 'Официальный Trade2 временно ограничил частоту запросов. Это защита от слишком частых проверок, а не ошибка предмета.',
-          hint: `Повторите проверку через ${seconds} ${plural(seconds, 'секунду', 'секунды', 'секунд')}.`,
+          text: 'Официальный Trade2 ограничил частоту запросов с вашего IP. Это защита API от слишком частых проверок, а не ошибка предмета; пока ограничение действует, его нельзя обойти.',
+          hint:
+            `Повторите проверку через ${seconds} ${plural(seconds, 'секунду', 'секунды', 'секунд')}.` +
+            (quickKey ? ` На будущее: быстрая проверка (${quickKey}) тратит один запрос вместо нескольких.` : ''),
         };
       }
       case 'market_offline':

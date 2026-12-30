@@ -236,6 +236,48 @@
   flex-direction: column;
 }
 
+.stash-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stash-currency-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+  color: #828a9e;
+}
+
+.stash-currency-wrap {
+  min-width: 104px;
+}
+
+.stash-currency-wrap select {
+  height: 30px;
+  padding: 0 27px 0 9px;
+  border-radius: 8px;
+  border-color: rgba(229, 188, 120, 0.24);
+  background-color: rgba(18, 15, 12, 0.72);
+  color: #f0d9ae;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.15px;
+}
+
+.stash-currency-wrap::after {
+  right: 10px;
+  width: 5px;
+  height: 5px;
+  margin-top: -4px;
+}
+
 .stash-total {
   display: flex;
   align-items: baseline;

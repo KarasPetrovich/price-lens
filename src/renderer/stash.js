@@ -5,6 +5,32 @@
   const root = document.getElementById('stash-app');
   if (!api || !root) return;
 
+  // Модуль ../core/currency.js загружается перед stash.js и доступен как
+  // window.PriceLensCurrency. Небольшой запасной вариант — на случай, если
+  // скрипт не успел загрузиться: смета всё равно покажется в Divine.
+  const currencyTools = window.PriceLensCurrency || {
+    CURRENCIES: [
+      { id: 'divine', label: 'Divine' },
+      { id: 'exalted', label: 'Exalted' },
+      { id: 'chaos', label: 'Chaos' },
+    ],
+    LABELS: { divine: 'Divine', exalted: 'Exalted', chaos: 'Chaos' },
+    rateFor(currency, rates) {
+      if (currency === 'divine') return 1;
+      const rate = Number(rates?.[currency]);
+      return Number.isFinite(rate) && rate > 0 ? rate : null;
+    },
+    fromDivine(value, currency, rates) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return null;
+      const rate = this.rateFor(currency, rates);
+      return rate == null ? null : n * rate;
+    },
+    normalize(currency) {
+      return ['divine', 'exalted', 'chaos'].includes(currency) ? currency : 'divine';
+    },
+  };
+
   const RARITY_LABELS = {
     normal: 'Обычный',
     magic: 'Волшебный',
@@ -103,6 +129,29 @@
     return new Date(time).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   }
 
+  /**
+   * Контекст выбранной валюты сметы. Если курс валюты ещё не загружен,
+   * показываем Divine; выбор пользователя при этом не сбрасывается.
+   */
+  function currencyContext(requested, rates) {
+    const wanted = currencyTools.normalize(requested);
+    const active = wanted !== 'divine' && currencyTools.rateFor(wanted, rates) == null ? 'divine' : wanted;
+    const rate = currencyTools.rateFor(active, rates) || 1;
+    return {
+      active,
+      label: currencyTools.LABELS[active] || 'Divine',
+      rate,
+      convert(value) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n * rate : null;
+      },
+      options: currencyTools.CURRENCIES.map((currency) => ({
+        ...currency,
+        disabled: currency.id !== 'divine' && currencyTools.rateFor(currency.id, rates) == null,
+      })),
+    };
+  }
+
   function isActiveView() {
     const view = document.getElementById('view-stash');
     return Boolean(view && view.classList.contains('is-active'));
@@ -166,21 +215,24 @@
 
   // ─────────────────────────── отрисовка ───────────────────────────
 
-  function tabChip(tab, summaryTab, activeId) {
+  function tabChip(tab, summaryTab, activeId, currency) {
     const active = tab.id === activeId;
+    const total = currency.convert(summaryTab?.totalDivine ?? 0) ?? 0;
     return (
       `<button type="button" class="stash-tab${active ? ' is-active' : ''}" role="tab" aria-selected="${active}" data-stash-action="set-active-tab" data-tab="${esc(tab.id)}">` +
       `<span class="stash-tab-name">${esc(tab.name)}</span>` +
-      `<span class="stash-tab-total">${esc(formatNumber(summaryTab?.totalDivine ?? 0, 'total'))} <i>Divine</i></span>` +
+      `<span class="stash-tab-total">${esc(formatNumber(total, 'total'))} <i>${esc(currency.label)}</i></span>` +
       '</button>'
     );
   }
 
-  function rowMarkup(row, tabId) {
+  function rowMarkup(row, tabId, currency) {
     const sum = row.qty * row.unitDivine;
-    const low = row.lowUnitDivine ?? row.unitDivine;
-    const high = row.highUnitDivine ?? row.unitDivine;
-    const range = high - low > 1e-9 ? `Диапазон Trade2: ${formatNumber(low)}–${formatNumber(high)} Divine за шт.` : '';
+    const unit = currency.convert(row.unitDivine) ?? 0;
+    const sumValue = currency.convert(sum) ?? 0;
+    const low = currency.convert(row.lowUnitDivine ?? row.unitDivine) ?? unit;
+    const high = currency.convert(row.highUnitDivine ?? row.unitDivine) ?? unit;
+    const range = high - low > 1e-9 ? `Диапазон Trade2: ${formatNumber(low)}–${formatNumber(high)} ${currency.label} за шт.` : '';
     const base = row.baseType && String(row.baseType).trim().toLowerCase() !== String(row.name).trim().toLowerCase() ? row.baseType : '';
     const rarity = RARITY_LABELS[row.rarity] || row.rarity;
     const subtitle = [base, rarity, row.corrupted ? 'осквернён' : ''].filter(Boolean).join(' · ');
@@ -196,8 +248,8 @@
       `<div class="stash-item-text"><b title="${esc(row.name)}">${esc(row.name)}</b><span title="${esc(subtitle)}">${esc(subtitle)}</span></div>` +
       '</div></td>' +
       `<td class="stash-num">${esc(formatInt(row.qty))}</td>` +
-      `<td class="stash-num"${range ? ` title="${esc(range)}"` : ''}>${esc(formatNumber(row.unitDivine))}${row.confidence === 'base' ? ' <i class="stash-est" title="Оценка только по базе и редкости">≈</i>' : ''}</td>` +
-      `<td class="stash-num stash-sum">${esc(formatNumber(sum, 'total'))}</td>` +
+      `<td class="stash-num"${range ? ` title="${esc(range)}"` : ''}>${esc(formatNumber(unit))}${row.confidence === 'base' ? ' <i class="stash-est" title="Оценка только по базе и редкости">≈</i>' : ''}</td>` +
+      `<td class="stash-num stash-sum">${esc(formatNumber(sumValue, 'total'))}</td>` +
       `<td class="stash-source-cell"><span class="stash-source" data-source="${esc(row.source)}">${esc(source)}</span><small>${esc(confidence)}</small></td>` +
       `<td class="stash-row-actions"><button type="button" class="stash-icon-btn" data-stash-action="remove-row" data-tab="${esc(tabId)}" data-key="${esc(row.key)}" title="Убрать строку" aria-label="Убрать строку ${esc(row.name)}">×</button></td>` +
       '</tr>'
@@ -211,6 +263,7 @@
     const rates = payload.rates || summary.rates || {};
     const exRate = Number(rates.exalted) > 0 ? Number(rates.exalted) : null;
     const chRate = Number(rates.chaos) > 0 ? Number(rates.chaos) : null;
+    const currency = currencyContext(payload.currency, rates);
     const tabs = Array.isArray(ledger.tabs) ? ledger.tabs : [];
     const summaryTabs = Array.isArray(summary.tabs) ? summary.tabs : [];
     const active = tabs.find((tab) => tab.id === ledger.activeTabId) || tabs[0] || null;
@@ -222,31 +275,35 @@
     const totalDivine = Number(summary.totalDivine) || 0;
     const lowDivine = Number(summary.lowDivine) || 0;
     const highDivine = Number(summary.highDivine) || 0;
-    const lowText = formatNumber(lowDivine, 'total');
-    const highText = formatNumber(highDivine, 'total');
+    const totalValue = currency.convert(totalDivine) ?? 0;
+    const lowText = formatNumber(currency.convert(lowDivine) ?? 0, 'total');
+    const highText = formatNumber(currency.convert(highDivine) ?? 0, 'total');
     // Показываем диапазон, только если он вообще виден в округлении: иначе
     // «40,01 – 40,01 Divine» выглядит как ошибка.
     const hasRange = lowText !== highText;
     const equivalents = [];
-    if (exRate) equivalents.push(`≈ ${formatNumber(totalDivine * exRate, 'equiv')} Exalted`);
-    if (chRate) equivalents.push(`≈ ${formatNumber(totalDivine * chRate, 'equiv')} Chaos`);
+    for (const item of currencyTools.CURRENCIES) {
+      if (item.id === currency.active) continue;
+      const value = currencyTools.fromDivine(totalDivine, item.id, rates);
+      if (value != null) equivalents.push(`≈ ${formatNumber(value, 'equiv')} ${item.label}`);
+    }
     const eqHtml = equivalents.length
       ? `<div class="stash-total-eq">${equivalents.map((part) => `<span>${esc(part)}</span>`).join('')}</div>`
-      : '<div class="stash-total-eq is-muted"><span>Курсы валют ещё не загружены — итог в Divine</span></div>';
+      : `<div class="stash-total-eq is-muted"><span>${currency.active === 'divine' ? 'Курсы валют ещё не загружены — итог в Divine' : `Курс ${esc(currency.label)} ещё не загружен — показан Divine`}</span></div>`;
     const leagues = Array.isArray(summary.leagues) ? summary.leagues : [];
     const leaguesHtml =
       leagues.length > 1
-        ? `<div class="stash-leagues"><span>Разные лиги:</span>${leagues
+          ? `<div class="stash-leagues"><span>Разные лиги:</span>${leagues
             .slice(0, 4)
-            .map((entry) => `<b>${esc(entry.league || '—')} · ${esc(formatNumber(entry.totalDivine, 'total'))} D</b>`)
+            .map((entry) => `<b>${esc(entry.league || '—')} · ${esc(formatNumber(currency.convert(entry.totalDivine) ?? 0, 'total'))} ${esc(currency.label)}</b>`)
             .join('')}${leagues.length > 4 ? `<i>+${leagues.length - 4}</i>` : ''}</div>`
         : '';
     const rangeHtml = hasRange
-      ? `<div class="stash-range"><span>Диапазон Trade2-оценок</span><b>${esc(lowText)} – ${esc(highText)} Divine</b></div>`
+      ? `<div class="stash-range"><span>Диапазон Trade2-оценок</span><b>${esc(lowText)} – ${esc(highText)} ${esc(currency.label)}</b></div>`
       : '';
 
-    const tabsHtml = tabs.map((tab) => tabChip(tab, summaryTabs.find((item) => item.id === tab.id), active?.id)).join('');
-    const rowsHtml = rows.map((row) => rowMarkup(row, active?.id || '')).join('');
+    const tabsHtml = tabs.map((tab) => tabChip(tab, summaryTabs.find((item) => item.id === tab.id), active?.id, currency)).join('');
+    const rowsHtml = rows.map((row) => rowMarkup(row, active?.id || '', currency)).join('');
     const lastAdded = ledger.lastAdded;
     const undoLabel = lastAdded
       ? `<span class="stash-undo-note">${esc(lastAdded.name)}${lastAdded.qty > 1 ? ` × ${esc(formatInt(lastAdded.qty))}` : ''}</span>`
@@ -270,6 +327,20 @@
         `<tbody>${rowsHtml}</tbody></table></div>`
       : '';
 
+    const currencyOptionsHtml = currency.options
+      .map(
+        (item) =>
+          `<option value="${esc(item.id)}"${item.id === currency.active ? ' selected' : ''}${item.disabled ? ' disabled' : ''}>${esc(item.label)}</option>`
+      )
+      .join('');
+    const rateParts = [];
+    if (exRate) rateParts.push(`${formatNumber(exRate, 'main')} Exalted`);
+    if (chRate) rateParts.push(`${formatNumber(chRate, 'main')} Chaos`);
+    const footNote =
+      `Цены в ${currency.label}${currency.active !== 'divine' ? ' (пересчёт по текущему курсу)' : ''}.` +
+      (rateParts.length ? ` 1 Divine = ${rateParts.join(' = ')}.` : '') +
+      ' Стаки: сумма = размер стопки × цена за штуку. «≈» — оценка только по базе и редкости.';
+
     root.innerHTML =
       '<div class="stash-top">' +
         `<section class="stash-card stash-mode-card${collecting ? ' is-on' : ''}">` +
@@ -284,8 +355,13 @@
           `<div class="stash-mode-actions"><button type="button" class="btn btn-secondary btn-sm" data-stash-action="undo-last"${lastAdded ? '' : ' disabled'}>Отменить последнее</button>${undoLabel}</div>` +
         '</section>' +
         `<section class="stash-card stash-summary-card">` +
-          '<div class="stash-kicker">ОЦЕНКА ТАЙНИКА</div>' +
-          `<div class="stash-total"><b>${esc(formatNumber(totalDivine, 'total'))}</b><span>Divine</span></div>` +
+          '<div class="stash-summary-head">' +
+            '<div class="stash-kicker">ОЦЕНКА ТАЙНИКА</div>' +
+            '<label class="stash-currency-pick" for="stash-currency"><span>Валюта</span>' +
+              `<div class="select-wrap stash-currency-wrap"><select id="stash-currency" aria-label="Валюта сметы">${currencyOptionsHtml}</select></div>` +
+            '</label>' +
+          '</div>' +
+          `<div class="stash-total"><b>${esc(formatNumber(totalValue, 'total'))}</b><span>${esc(currency.label)}</span></div>` +
           eqHtml +
           rangeHtml +
           `<div class="stash-total-meta"><span>${esc(formatInt(summary.count))} ${plural(summary.count, 'предмет', 'предмета', 'предметов')}</span><span>${esc(formatInt(summary.rows))} ${plural(summary.rows, 'позиция', 'позиции', 'позиций')}</span><span>${tabs.length} ${plural(tabs.length, 'вкладка', 'вкладки', 'вкладок')}</span></div>` +
@@ -303,12 +379,12 @@
         `<div class="stash-tabs" role="tablist" aria-label="Вкладки сметы">${tabsHtml}<button type="button" class="stash-tab-add" data-stash-action="add-tab" title="Добавить вкладку">+ Вкладка</button></div>` +
         '<div class="stash-tab-line">' +
           `<label class="stash-tab-edit"><span>Имя вкладки</span><input id="stash-tab-name" class="stash-input" type="text" maxlength="60" value="${esc(active?.name || '')}" autocomplete="off" spellcheck="false" /></label>` +
-          `<span class="stash-tab-count">${esc(formatInt(activeSummary?.count ?? 0))} ${plural(activeSummary?.count ?? 0, 'предмет', 'предмета', 'предметов')} · ${esc(formatNumber(activeSummary?.totalDivine ?? 0, 'total'))} Divine</span>` +
+          `<span class="stash-tab-count">${esc(formatInt(activeSummary?.count ?? 0))} ${plural(activeSummary?.count ?? 0, 'предмет', 'предмета', 'предметов')} · ${esc(formatNumber(currency.convert(activeSummary?.totalDivine ?? 0) ?? 0, 'total'))} ${esc(currency.label)}</span>` +
           `<div class="stash-tab-actions"><button type="button" class="btn btn-secondary btn-sm" data-stash-action="clear-tab" data-tab="${esc(active?.id || '')}"${rows.length ? '' : ' disabled'}>Очистить вкладку</button><button type="button" class="btn btn-danger-ghost btn-sm" data-stash-action="delete-tab" data-tab="${esc(active?.id || '')}">Удалить вкладку</button></div>` +
         '</div>' +
         (tableHtml || emptyHtml) +
         '<div class="stash-list-foot">' +
-          '<span>Цены в Divine; Exalted и Chaos пересчитываются по текущему курсу. Стаки: сумма = размер стопки × цена за штуку. «≈» — оценка только по базе и редкости.</span>' +
+          `<span>${esc(footNote)}</span>` +
           '<button type="button" class="stash-link-btn" data-stash-action="clear-all" title="Очистить строки во всех вкладках">Очистить всю смету</button>' +
         '</div>' +
       '</section>' +
@@ -440,6 +516,21 @@
 
   root.addEventListener('change', (event) => {
     const target = event.target;
+    if (target && target.id === 'stash-currency' && payload) {
+      const value = currencyTools.normalize(target.value);
+      payload.currency = value;
+      render();
+      api
+        .updateSettings({ stashCurrency: value })
+        .then((result) => {
+          if (result?.settings?.stashCurrency && payload) {
+            payload.currency = result.settings.stashCurrency;
+            if (isActiveView()) render();
+          }
+        })
+        .catch(() => setNotice('Не удалось сохранить выбор валюты.', 'error'));
+      return;
+    }
     if (target && target.id === 'stash-tab-name' && payload) {
       const name = String(target.value || '').trim();
       const tabs = payload.ledger.tabs || [];

@@ -1,7 +1,7 @@
 {
   "name": "poe2-price-lens",
   "productName": "Price Lens",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Price Lens — оверлей цен Path of Exile 2, рыночная оценка по статам, советник билда, PoB2-оптимизатор, конфигуратор билда с живым пересчётом и симулятор крафта",
   "main": "src/main/main.js",
   "author": "Price Lens",

@@ -517,6 +517,28 @@ body {
   background: rgba(164, 177, 206, 0.07);
 }
 
+.market-mode-pill[data-mode="reserve"] {
+  color: #cdb9e4;
+  border-color: rgba(191, 164, 226, 0.28);
+  background: rgba(180, 154, 218, 0.1);
+}
+
+.reserve-data .reserve-age {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #b4a8c6;
+  font-variant-numeric: tabular-nums;
+}
+
+.reserve-data .category-tag {
+  color: #a89bb8;
+}
+
+.reserve-data .category-tag::before {
+  background: #b09acb;
+}
+
 .hero-price {
   display: flex;
   align-items: baseline;
