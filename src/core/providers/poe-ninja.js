@@ -28,6 +28,7 @@ const EXCHANGE_CATEGORIES = [
   { type: 'Delirium', label: 'Делириум' },
   { type: 'Breach', label: 'Разлом' },
   { type: 'Abyss', label: 'Бездна' },
+  { type: 'UncutGems', label: 'Неогранённые камни' },
 ];
 
 const UNIQUE_CATEGORIES = [

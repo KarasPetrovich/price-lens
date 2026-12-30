@@ -435,7 +435,7 @@ test('локальный трекер сохраняет историю набл
     search: () => ({ id: 'q', total: 1, result: ['a'] }),
     fetch: () => ({ result: [listingRow({ id: 'a', price, currency: 'divine', hashes: HASHES_ALL })] }),
   });
-  const service = makeService(provider, { dataDir: dir });
+  const service = makeService(provider, { dataDir: dir, estimateCacheMs: 0 });
   const first = await service.estimate(mods());
   assert.equal(first.tracking.observations, 1);
   assert.equal(first.tracking.previousDivineValue, null);
@@ -456,7 +456,7 @@ test('локальный трекер сохраняет историю набл
 
   // Новый экземпляр сервиса продолжает наблюдения с диска.
   price = 2;
-  const restarted = makeService(provider, { dataDir: dir });
+  const restarted = makeService(provider, { dataDir: dir, estimateCacheMs: 0 });
   const third = await restarted.estimate(mods());
   assert.equal(third.tracking.observations, 3);
   assert.equal(third.tracking.previousDivineValue, 2);
@@ -612,4 +612,224 @@ test('неподходящая редкость не запускает сете
   assert.equal(unique.reason, 'unsupported_rarity');
   assert.equal(provider.calls.stats.length, 0);
   assert.equal(provider.calls.search.length, 0);
+});
+
+test('DPS, защита и ilvl/качество уходят в числовые фильтры Trade2, свежесть — в trade_filters', async () => {
+  const weaponText = [
+    'Item Class: Bows',
+    'Rarity: Rare',
+    'Storm Song',
+    'Test Bow',
+    '--------',
+    'Quality: +20% (augmented)',
+    'Physical Damage: 100-200 (augmented)',
+    'Elemental Damage: 10-20, 30-40 (augmented)',
+    'Attacks per Second: 2.00 (augmented)',
+    'Critical Strike Chance: 5.00%',
+    '--------',
+    'Item Level: 82',
+    '--------',
+    '+80 to maximum Life',
+  ].join('\n');
+  const provider = makeProvider({
+    search: () => ({ id: 'q-weapon', total: 1, result: ['w1'] }),
+    fetch: () => ({ result: [listingRow({ id: 'w1', price: 2, currency: 'divine', hashes: { explicit: [['explicit.stat_life', [0]]] } })] }),
+  });
+  const result = await makeService(provider).estimate(mods(weaponText));
+  assert.equal(result.found, true);
+  assert.equal(result.mode, 'exact');
+  assert.equal(result.sampleSize, 20);
+  const sent = provider.calls.search[0].payload.query;
+  assert.deepEqual(sent.filters.equipment_filters.filters, {
+    pdps: { min: 270 },
+    edps: { min: 90 },
+    dps: { min: 360 },
+  });
+  assert.equal(sent.filters.trade_filters.filters.indexed.option, '3days');
+  assert.equal(sent.filters.misc_filters.filters.identified.option, 'true');
+  assert.equal(sent.filters.type_filters.filters.ilvl, undefined, 'для редкого ilvl не ограничиваем');
+  assert.equal(sent.filters.type_filters.filters.quality, undefined);
+  assert.deepEqual(result.appliedFilters.equipment, { pdps: { min: 270 }, edps: { min: 90 }, dps: { min: 360 } });
+  assert.equal(result.appliedFilters.numeric, true);
+  assert.equal(result.freshness, '3days');
+  assert.equal(result.outliersRemoved, 0);
+  assert.equal(result.cached, false);
+
+  // Защита: 90% от значений брони, уклонения, ЭЩ, барьера и духа.
+  const armourText = [
+    'Item Class: Body Armours',
+    'Rarity: Rare',
+    'Storm Wrap',
+    'Vaal Regalia',
+    '--------',
+    'Quality: +20%',
+    'Armour: 1 000 (augmented)',
+    'Evasion Rating: 500 (augmented)',
+    'Energy Shield: 300',
+    'Runic Ward: 100',
+    'Spirit: 40',
+    '--------',
+    'Item Level: 80',
+    '--------',
+    '+80 to maximum Life',
+  ].join('\n');
+  const armourProvider = makeProvider({
+    search: () => ({ id: 'q-armour', total: 1, result: ['a1'] }),
+    fetch: () => ({ result: [listingRow({ id: 'a1', price: 1, currency: 'divine', hashes: { explicit: [['explicit.stat_life', [0]]] } })] }),
+  });
+  const armour = await makeService(armourProvider).estimate(mods(armourText));
+  assert.equal(armour.found, true);
+  assert.deepEqual(armourProvider.calls.search[0].payload.query.filters.equipment_filters.filters, {
+    ar: { min: 900 },
+    ev: { min: 450 },
+    es: { min: 270 },
+    ward: { min: 90 },
+    spirit: { min: 36 },
+  });
+});
+
+test('обычная и волшебная база: фильтры ilvl и качества, запасной поиск без них', async () => {
+  const normalText = ['Item Class: Bows', 'Rarity: Normal', 'Test Bow', '--------', 'Quality: +20%', '--------', 'Item Level: 80'].join('\n');
+  const normalProvider = makeProvider({
+    search: () => ({ id: 'q-normal', total: 1, result: ['n1'] }),
+    fetch: () => ({ result: [listingRow({ id: 'n1', price: 1, currency: 'divine', hashes: {} })] }),
+  });
+  const normal = await makeService(normalProvider).estimate(mods(normalText));
+  assert.equal(normal.found, true);
+  assert.equal(normal.mode, 'base');
+  const normalQuery = normalProvider.calls.search[0].payload.query;
+  assert.deepEqual(normalQuery.filters.type_filters.filters.ilvl, { min: 78 });
+  assert.deepEqual(normalQuery.filters.type_filters.filters.quality, { min: 20 });
+  assert.equal(normalQuery.stats, undefined);
+  assert.equal(normalQuery.filters.equipment_filters, undefined);
+  assert.equal(normal.appliedFilters.numeric, true);
+
+  // Если с числовыми фильтрами предложений нет, последний запасной вариант
+  // идёт только по базе и редкости.
+  const rareText = [
+    'Item Class: Bows', 'Rarity: Rare', 'Storm Song', 'Test Bow', '--------',
+    'Physical Damage: 100-200 (augmented)', 'Attacks per Second: 2.00 (augmented)', '--------',
+    'Item Level: 82', '--------', '+80 to maximum Life',
+  ].join('\n');
+  const provider = makeProvider({
+    search: ({ payload }) => {
+      if (payload.query.filters.equipment_filters) return { id: 'empty', total: 0, result: [] };
+      return { id: 'relaxed', total: 3, result: ['r1'] };
+    },
+    fetch: () => ({ result: [listingRow({ id: 'r1', price: 3, currency: 'divine', hashes: { explicit: [['explicit.stat_life', [0]]] } })] }),
+  });
+  const flexible = await makeService(provider).estimate(mods(rareText));
+  assert.equal(flexible.found, true);
+  assert.equal(flexible.mode, 'base');
+  assert.equal(provider.calls.search.length, 3, 'exact, база с DPS, база без DPS');
+  assert.ok(provider.calls.search[0].payload.query.filters.equipment_filters, 'точный запрос с DPS');
+  assert.ok(provider.calls.search[1].payload.query.filters.equipment_filters, 'база с DPS');
+  assert.equal(provider.calls.search[2].payload.query.filters.equipment_filters, undefined, 'последний запасной — без DPS');
+  assert.equal(provider.calls.search[2].payload.query.filters.trade_filters, undefined);
+  assert.equal(flexible.appliedFilters.numeric, false);
+  assert.equal(flexible.freshness, null);
+  assert.equal(flexible.sampleCount, 1);
+});
+
+test('состояния предмета уходят в misc-фильтры: identified, fractured, mirrored, sanctified, desecrated', async () => {
+  const text = [
+    'Item Class: Bows', 'Rarity: Rare', 'Test', 'Test Bow', '--------', 'Item Level: 80', '--------',
+    '+80 to maximum Life', '--------', 'Unidentified', 'Fractured Item', 'Mirrored', 'Sanctified', 'Desecrated',
+  ].join('\n');
+  const provider = makeProvider({
+    search: () => ({ id: 'q-states', total: 1, result: ['s1'] }),
+    fetch: () => ({ result: [listingRow({ id: 's1', price: 2, currency: 'divine', hashes: { explicit: [['explicit.stat_life', [0]]] } })] }),
+  });
+  const result = await makeService(provider).estimate(mods(text));
+  assert.equal(result.found, true);
+  const misc = provider.calls.search[0].payload.query.filters.misc_filters.filters;
+  assert.equal(misc.identified.option, 'false');
+  assert.equal(misc.fractured_item.option, 'true');
+  assert.equal(misc.mirrored.option, 'true');
+  assert.equal(misc.sanctified.option, 'true');
+  assert.equal(misc.desecrated.option, 'true');
+  assert.equal(misc.corrupted.option, 'false');
+});
+
+test('выбросы отбрасываются только при выборке от пяти предложений', async () => {
+  const prices = [0.1, 2, 2.1, 2.2, 2.3, 9];
+  const rows = prices.map((price, index) => listingRow({ id: `p${index}`, price, currency: 'divine', hashes: HASHES_ALL }));
+  const provider = makeProvider({
+    search: () => ({ id: 'q-outliers', total: 6, result: rows.map((row) => row.id) }),
+    fetch: () => ({ result: rows }),
+  });
+  const result = await makeService(provider).estimate(mods());
+  assert.equal(result.found, true);
+  assert.equal(result.rawSampleCount, 6);
+  assert.equal(result.outliersRemoved, 2);
+  assert.equal(result.sampleCount, 4);
+  assert.equal(result.fetchedCount, 6);
+  assert.ok(Math.abs(result.divineValue - 2.15) < 1e-9);
+  assert.ok(Math.abs(result.lowDivineValue - 2.075) < 1e-9);
+  assert.ok(Math.abs(result.highDivineValue - 2.225) < 1e-9);
+});
+
+test('кэш оценок: повторная проверка без сети, TTL и force', async () => {
+  let clock = new Date('2026-12-30T10:00:00Z').getTime();
+  const rows = [listingRow({ id: 'a', price: 2, currency: 'divine', hashes: HASHES_ALL })];
+  const provider = makeProvider({
+    search: () => ({ id: 'q-cache', total: 1, result: ['a'] }),
+    fetch: () => ({ result: rows }),
+  });
+  const service = makeService(provider, {
+    historyPath: null,
+    estimateCacheMs: 120000,
+    now: () => new Date(clock),
+  });
+  const first = await service.estimate(mods());
+  assert.equal(first.found, true);
+  assert.equal(first.cached, false);
+  assert.equal(provider.calls.search.length, 1);
+  assert.equal(provider.calls.fetch.length, 1);
+
+  clock += 30000;
+  const second = await service.estimate(mods());
+  assert.equal(second.found, true);
+  assert.equal(second.cached, true);
+  assert.equal(second.cacheAgeMs, 30000);
+  assert.equal(second.divineValue, first.divineValue);
+  assert.equal(provider.calls.search.length, 1, 'в пределах TTL сеть не вызывается');
+  assert.equal(provider.calls.fetch.length, 1);
+
+  clock += 100000; // прошло 130 секунд — TTL истёк
+  const third = await service.estimate(mods());
+  assert.equal(third.cached, false);
+  assert.equal(provider.calls.search.length, 2);
+
+  // force игнорирует кэш, даже если он свежий.
+  clock += 1000;
+  const forced = await service.estimate(mods(), { force: true });
+  assert.equal(forced.cached, false);
+  assert.equal(provider.calls.search.length, 3);
+});
+
+test('по умолчанию выборка 30 предложений, они загружаются тремя партиями по 10', async () => {
+  const ids = Array.from({ length: 45 }, (_, index) => `id-${index}`);
+  const provider = makeProvider({
+    search: () => ({ id: 'q-sample', total: 45, result: ids }),
+    fetch: ({ ids: batch }) => ({
+      result: batch.map((id, index) => listingRow({ id, price: 1 + index * 0.01, currency: 'divine', hashes: HASHES_ALL })),
+    }),
+  });
+  const service = new TradeMarketService({
+    priceService: makePriceService(),
+    getLeague: () => 'Test League',
+    searchPauseMs: 0,
+    fetchPauseMs: 0,
+    historyPath: null,
+    provider,
+  });
+  assert.equal(service.sampleSize, 30);
+  const result = await service.estimate(mods());
+  assert.equal(result.found, true);
+  assert.equal(provider.calls.fetch.length, 3);
+  assert.deepEqual(provider.calls.fetch.map((call) => call.ids.length), [10, 10, 10]);
+  assert.equal(result.sampleCount, 30);
+  assert.equal(result.fetchedCount, 30);
+  assert.equal(result.totalListings, 45);
 });

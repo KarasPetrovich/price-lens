@@ -233,3 +233,74 @@ test('таблица русских названий покрывает все �
     assert.equal(have, total, `${category}: ${stat}`);
   }
 });
+
+test('неогранённые камни: английское и русское название, множественная форма и уровень', () => {
+  const uncutSnapshot = {
+    rates: { exalted: 361.9, chaos: 13.49 },
+    exchange: {
+      UncutGems: {
+        quotes: [
+          exchangeQuote('uncut-skill-gem-level-5', 'Uncut Skill Gem (Level 5)', 0.02, {
+            apiId: 'uncut-skill-gem-level-5',
+            detailsId: 'uncut-skill-gem-level-5',
+            category: 'UncutGems',
+            categoryLabel: 'Неогранённые камни',
+          }),
+        ],
+      },
+    },
+    stash: {},
+  };
+  const idx = new PriceIndex(uncutSnapshot, aliases);
+  const en = idx.lookup(parse(['Item Class: Uncut Gems', 'Rarity: Currency', 'Uncut Skill Gem (Level 5)', '--------', 'Stack Size: 3/10']));
+  assert.equal(en.found, true);
+  assert.equal(en.quote.name, 'Uncut Skill Gem (Level 5)');
+  assert.equal(en.quote.categoryLabel, 'Неогранённые камни');
+  assert.equal(en.match, 'exact');
+
+  const ru = idx.lookup(parse(['Класс предмета: Неогранённые камни', 'Редкость: Валюта', 'Неогранённый камень умения (уровень 5)', '--------', 'Размер стопки: 3 / 10']));
+  assert.equal(ru.found, true);
+  assert.equal(ru.quote.name, 'Uncut Skill Gem (Level 5)');
+  assert.equal(ru.match, 'localized');
+  assert.equal(ru.quote.displayNameRu, 'Неогранённый камень умения (уровень 5)');
+
+  // Вариант без ё и во множественном числе тоже распознаётся шаблоном.
+  const plural = idx.lookup(parse(['Класс предмета: Неогранённые камни', 'Редкость: Валюта', 'Неограненный камень умений (уровень 5)', '--------', 'Размер стопки: 1 / 10']));
+  assert.equal(plural.found, true);
+  assert.equal(plural.quote.name, 'Uncut Skill Gem (Level 5)');
+});
+
+test('неопознанный уникальный предмет: кандидаты по базе и диапазон цен', () => {
+  const unidSnapshot = {
+    rates: { exalted: 100, chaos: 10 },
+    exchange: {},
+    stash: {
+      UniqueAccessories: {
+        quotes: [
+          uniqueQuote(1, 'Headhunter', 'Heavy Belt', 382, { listingCount: 162 }),
+          uniqueQuote(2, 'Mageblood', 'Heavy Belt', 500, { listingCount: 40 }),
+          uniqueQuote(3, 'Ingenuity', 'Utility Belt', 0.01, { listingCount: 500 }),
+        ],
+      },
+    },
+  };
+  const idx = new PriceIndex(unidSnapshot, { exchange: {}, unique: {}, ru: {} });
+  const unid = idx.lookup(parse(['Item Class: Belts', 'Rarity: Unique', 'Heavy Belt', '--------', 'Item Level: 80', '--------', 'Unidentified']));
+  assert.equal(unid.found, false);
+  assert.equal(unid.reason, 'unidentified_unique');
+  assert.equal(unid.baseType, 'Heavy Belt');
+  assert.equal(unid.candidates.length, 2);
+  assert.equal(unid.candidates[0].name, 'Headhunter', 'сортировка по числу предложений');
+  assert.equal(unid.candidates[1].name, 'Mageblood');
+  assert.equal(unid.candidates[0].minDivineValue, 382);
+  assert.equal(unid.candidates[1].maxDivineValue, 500);
+  assert.deepEqual(unid.range, { min: 382, max: 500 });
+
+  const known = idx.lookup(parse(['Item Class: Belts', 'Rarity: Unique', 'Headhunter', 'Heavy Belt', '--------', 'Item Level: 80']));
+  assert.equal(known.found, true);
+  assert.equal(known.quote.primaryValue, 382);
+
+  const unknownBase = idx.lookup(parse(['Item Class: Belts', 'Rarity: Unique', 'Unknown Base', '--------', 'Item Level: 80', '--------', 'Unidentified']));
+  assert.equal(unknownBase.found, false);
+  assert.equal(unknownBase.reason, 'unique_not_found');
+});

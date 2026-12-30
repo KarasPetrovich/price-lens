@@ -102,12 +102,12 @@ test('первое обновление загружает все категор
   assert.equal(status.refreshing, false);
   assert.equal(status.totalQuotes, 3);
   assert.equal(status.loadedGroups, 2, 'непустые категории: Currency и UniqueAccessories');
-  assert.equal(status.totalGroups, 17);
+  assert.equal(status.totalGroups, 18);
   assert.deepEqual(status.rates, { exalted: 334.1, chaos: 25.33 });
   assert.equal(status.errors.length, 0);
   assert.ok(status.updatedAt);
   assert.equal(status.categories.length, 2);
-  assert.ok(statuses.some((s) => s.refreshing && s.progress?.total === 17));
+  assert.ok(statuses.some((s) => s.refreshing && s.progress?.total === 18));
   assert.ok(statuses.some((s) => !s.refreshing && s.mode === 'live' && s.progress === null));
 
   // Индекс и цены работают сразу, без дополнительных сетевых обращений.
@@ -190,7 +190,7 @@ test('при сетевой ошибке устаревший кеш сохра�
   second.selectLeague('Test League');
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(second.getStatus().mode, 'cache');
-  // Сетевые ошибки не должны приводить к 17 бесполезным попыткам.
+  // Сетевые ошибки не должны приводить к 18 бесполезным попыткам.
   const statuses = [];
   second.on('status', (s) => statuses.push(s));
   await second.refresh();

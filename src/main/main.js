@@ -211,6 +211,13 @@ function main() {
       rates: market.rates || null,
       sampleCount: market.sampleCount ?? 0,
       fetchedCount: market.fetchedCount ?? 0,
+      rawSampleCount: market.rawSampleCount ?? null,
+      outliersRemoved: market.outliersRemoved ?? 0,
+      sampleSize: market.sampleSize ?? null,
+      freshness: market.freshness || null,
+      appliedFilters: market.appliedFilters || null,
+      cached: Boolean(market.cached),
+      cacheAgeMs: market.cacheAgeMs ?? null,
       totalListings: market.totalListings ?? 0,
       statCount: market.statCount ?? 0,
       matchedStatCount: market.matchedStatCount ?? 0,
@@ -746,6 +753,21 @@ function main() {
     // пользователь может просто нажать горячую клавишу ещё раз.
     const quote = result.found ? clientQuote(result.quote) : null;
     const stashInfo = stashCapture(item, result, null);
+    const unidentifiedInfo =
+      result.reason === 'unidentified_unique' && Array.isArray(result.candidates) && result.candidates.length
+        ? {
+            baseType: result.baseType || item.baseType || item.name || '',
+            candidates: result.candidates.map((candidate) => ({
+              name: candidate.name,
+              displayNameRu: candidate.displayNameRu || '',
+              baseType: candidate.baseType || '',
+              minDivineValue: candidate.minDivineValue,
+              maxDivineValue: candidate.maxDivineValue,
+              listingCount: candidate.listingCount || 0,
+            })),
+            range: result.range || null,
+          }
+        : null;
     const state = {
       kind: 'result',
       found: result.found,
@@ -765,6 +787,7 @@ function main() {
         : [],
       rates: { ...priceService.index.rates },
       stash: stashInfo || undefined,
+      unidentified: unidentifiedInfo || undefined,
     };
     await showOverlayState(state, geometry);
     const entry = pickHistoryEntry(item, result);

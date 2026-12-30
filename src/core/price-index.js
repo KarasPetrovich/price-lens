@@ -2,6 +2,32 @@
 
 const { nameKey, slugKey, containsCyrillic } = require('./text');
 
+const UNCUT_GEM_NAMES = {
+  'неограненный камень умения': 'Uncut Skill Gem',
+  'неограненный камень умений': 'Uncut Skill Gem',
+  'неограненный камень поддержки': 'Uncut Support Gem',
+  'неограненный камень духа': 'Uncut Spirit Gem',
+  'uncut skill gem': 'Uncut Skill Gem',
+  'uncut support gem': 'Uncut Support Gem',
+  'uncut spirit gem': 'Uncut Spirit Gem',
+};
+
+/**
+ * «Неогранённый камень умения (уровень 13)» / «Uncut Skill Gem (Level 13)» →
+ * каноническое английское имя, как в каталоге poe.ninja. Возвращает null для
+ * остальных предметов.
+ */
+function normalizeUncutGemName(raw) {
+  const text = String(raw ?? '').replace(/\u00A0/g, ' ').trim();
+  const match = /^(.*?)\s*\((?:level|уровень)\s*(\d+)\)\s*$/i.exec(text);
+  if (!match) return null;
+  const level = Number(match[2]);
+  if (!Number.isInteger(level) || level <= 0) return null;
+  const base = match[1].trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+  const canonical = UNCUT_GEM_NAMES[base];
+  return canonical ? `${canonical} (Level ${level})` : null;
+}
+
 /**
  * Локальный поисковый индекс по снимку котировок.
  * Никаких сетевых запросов здесь нет: поиск цены по предмету происходит
@@ -16,6 +42,7 @@ class PriceIndex {
     this.exchangeByApiId = new Map();
     this.exchangeByDetailsId = new Map();
     this.uniquesByName = new Map();
+    this.unidentifiedByBase = new Map();
     this.rates = {
       exalted: Number(snapshot?.rates?.exalted) || null,
       chaos: Number(snapshot?.rates?.chaos) || null,
@@ -66,6 +93,27 @@ class PriceIndex {
         const list = this.uniquesByName.get(key) || [];
         list.push(quote);
         this.uniquesByName.set(key, list);
+        const baseKey = nameKey(quote.baseType || '');
+        if (baseKey) {
+          let groups = this.unidentifiedByBase.get(baseKey);
+          if (!groups) {
+            groups = new Map();
+            this.unidentifiedByBase.set(baseKey, groups);
+          }
+          const groupKey = nameKey(quote.name);
+          let group = groups.get(groupKey);
+          if (!group) {
+            group = {
+              name: quote.name,
+              displayNameRu: quote.displayNameRu || '',
+              baseType: quote.baseType || '',
+              quotes: [],
+            };
+            groups.set(groupKey, group);
+          }
+          if (!group.displayNameRu && quote.displayNameRu) group.displayNameRu = quote.displayNameRu;
+          group.quotes.push(quote);
+        }
       }
     }
     for (const list of this.uniquesByName.values()) {
@@ -73,6 +121,29 @@ class PriceIndex {
         const lc = (b.listingCount || 0) - (a.listingCount || 0);
         return lc !== 0 ? lc : a.primaryValue - b.primaryValue;
       });
+    }
+    // Кандидаты для неопознанного уникального предмета: группируем по базе,
+    // внутри — по имени уникального предмета и диапазону цен.
+    for (const [baseKey, groups] of this.unidentifiedByBase) {
+      const candidates = [...groups.values()]
+        .map((group) => {
+          const values = group.quotes.map((quote) => quote.divineValue).filter((value) => Number.isFinite(value) && value > 0);
+          if (!values.length) return null;
+          return {
+            name: group.name,
+            displayNameRu: group.displayNameRu,
+            baseType: group.baseType,
+            minDivineValue: Math.min(...values),
+            maxDivineValue: Math.max(...values),
+            divineValue: Math.min(...values),
+            listingCount: group.quotes.reduce((sum, quote) => sum + (Number(quote.listingCount) || 0), 0),
+            variants: group.quotes.length,
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.listingCount - a.listingCount || b.maxDivineValue - a.maxDivineValue || a.name.localeCompare(b.name));
+      if (candidates.length) this.unidentifiedByBase.set(baseKey, candidates);
+      else this.unidentifiedByBase.delete(baseKey);
     }
   }
 
@@ -94,8 +165,30 @@ class PriceIndex {
     let englishName = item.name;
     const alias = this.resolveAlias(item.name, item.rarity);
     if (alias) englishName = alias.en;
+    else {
+      const uncut = normalizeUncutGemName(item.name);
+      if (uncut) englishName = uncut;
+    }
     const enKey = nameKey(englishName);
     const wantedRarity = item.rarity;
+
+    // Неопознанный уникальный предмет: имя скрыто, известна только база.
+    // Возвращаем возможные уникальные предметы на этой базе с диапазоном цен.
+    if (wantedRarity === 'unique' && item.unidentified) {
+      const candidates = this.unidentifiedByBase.get(nameKey(item.baseType || item.name)) || [];
+      if (candidates.length) {
+        const min = Math.min(...candidates.map((candidate) => candidate.minDivineValue));
+        const max = Math.max(...candidates.map((candidate) => candidate.maxDivineValue));
+        return {
+          found: false,
+          reason: 'unidentified_unique',
+          item,
+          baseType: item.baseType || item.name,
+          candidates,
+          range: { min, max },
+        };
+      }
+    }
 
     // Обменные предметы (валюта, руны, эссенции, фрагменты и т.д.).
     const exchangeQuote =
@@ -245,4 +338,4 @@ class PriceIndex {
   }
 }
 
-module.exports = { PriceIndex };
+module.exports = { PriceIndex, normalizeUncutGemName };

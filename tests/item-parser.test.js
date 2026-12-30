@@ -160,3 +160,136 @@ test('canonicalRarity понимает английские и русские з
   assert.equal(canonicalRarity('Валюта'), 'currency');
   assert.equal(canonicalRarity('Something new'), 'unknown');
 });
+
+test('извлекает DPS-свойства оружия: урон, скорость атаки, крит, качество и ilvl', () => {
+  const result = parseItemText(
+    [
+      'Item Class: Bows',
+      'Rarity: Rare',
+      'Honour Mark',
+      'Dualstring Bow',
+      '--------',
+      'Quality: +20% (augmented)',
+      'Physical Damage: 58-119 (augmented)',
+      'Elemental Damage: 10-20, 30-40 (augmented)',
+      'Chaos Damage: 5-9',
+      'Attacks per Second: 1.60 (augmented)',
+      'Critical Strike Chance: 5.00% (augmented)',
+      '--------',
+      'Item Level: 82',
+      '--------',
+      '+2 to Level of all Bow Skills',
+    ].join('\n')
+  );
+  assert.equal(result.ok, true);
+  const item = result.item;
+  assert.deepEqual(item.physicalDamage, { min: 58, max: 119 });
+  assert.deepEqual(item.elementalDamage, { min: 40, max: 60 }, 'диапазоны стихий суммируются');
+  assert.deepEqual(item.chaosDamage, { min: 5, max: 9 });
+  assert.equal(item.attacksPerSecond, 1.6);
+  assert.equal(item.criticalStrikeChance, 5);
+  assert.equal(item.quality, 20);
+  assert.equal(item.itemLevel, 82);
+});
+
+test('извлекает защиту: броню, уклонение, ЭЩ, рунический барьер и дух', () => {
+  const result = parseItemText(
+    [
+      'Item Class: Body Armours',
+      'Rarity: Rare',
+      'Storm Wrap',
+      'Vaal Regalia',
+      '--------',
+      'Quality: +20% (augmented)',
+      'Armour: 1 234 (augmented)',
+      'Evasion Rating: 456 (augmented)',
+      'Energy Shield: 78',
+      'Runic Ward: 12',
+      'Spirit: 30',
+      '--------',
+      'Item Level: 80',
+      '--------',
+      '+120 to maximum Life',
+    ].join('\n')
+  );
+  assert.equal(result.ok, true);
+  const item = result.item;
+  assert.equal(item.armour, 1234);
+  assert.equal(item.evasion, 456);
+  assert.equal(item.energyShield, 78);
+  assert.equal(item.runicWard, 12);
+  assert.equal(item.spirit, 30);
+});
+
+test('русские метки свойств: физический урон, стихии, скорость атаки, защита', () => {
+  const result = parseItemText(
+    [
+      'Класс предмета: Луки',
+      'Редкость: Редкий',
+      'Метка бури',
+      'Звенящий лук',
+      '--------',
+      'Качество: +20%',
+      'Физический урон: 58-119 (усилено)',
+      'Урон от стихий: 10-20, 30-40 (усилено)',
+      'Атак в секунду: 1,60',
+      'Шанс критического удара: 5.00%',
+      '--------',
+      'Броня: 123 (усилено)',
+      'Уклонение: 456',
+      'Энергетический щит: 78',
+      'Рунический барьер: 12',
+      'Дух: 30',
+      '--------',
+      'Уровень предмета: 82',
+    ].join('\n')
+  );
+  assert.equal(result.ok, true);
+  const item = result.item;
+  assert.equal(item.language, 'ru');
+  assert.deepEqual(item.physicalDamage, { min: 58, max: 119 });
+  assert.deepEqual(item.elementalDamage, { min: 40, max: 60 });
+  assert.equal(item.attacksPerSecond, 1.6, 'десятичная запятая');
+  assert.equal(item.criticalStrikeChance, 5);
+  assert.equal(item.armour, 123);
+  assert.equal(item.evasion, 456);
+  assert.equal(item.energyShield, 78);
+  assert.equal(item.runicWard, 12);
+  assert.equal(item.spirit, 30);
+});
+
+test('флаги состояний: unidentified, fractured, split, mirrored, sanctified, desecrated, twice corrupted', () => {
+  const base = (status) => ['Item Class: Bows', 'Rarity: Rare', 'Test', 'Test Bow', '--------', 'Item Level: 80', '--------', '+80 to maximum Life', '--------', status].join('\n');
+  const unid = parseItemText(base('Unidentified')).item;
+  assert.equal(unid.unidentified, true);
+  assert.equal(unid.corrupted, false);
+  const fractured = parseItemText(base('Fractured Item')).item;
+  assert.equal(fractured.fractured, true);
+  assert.equal(fractured.split, false);
+  const split = parseItemText(base('Split')).item;
+  assert.equal(split.split, true);
+  const mirrored = parseItemText(base('Mirrored')).item;
+  assert.equal(mirrored.mirrored, true);
+  const sanctified = parseItemText(base('Sanctified')).item;
+  assert.equal(sanctified.sanctified, true);
+  const desecrated = parseItemText(base('Desecrated')).item;
+  assert.equal(desecrated.desecrated, true);
+  const twice = parseItemText(base('Twice Corrupted')).item;
+  assert.equal(twice.twiceCorrupted, true);
+  assert.equal(twice.corrupted, true, 'дважды осквернённый предмет считается осквернённым');
+
+  // Очернённый мод в расширенном копировании тоже выставляет флаг.
+  const meta = parseItemText(
+    [
+      'Item Class: Bows',
+      'Rarity: Rare',
+      'Test',
+      'Test Bow',
+      '--------',
+      '{ Очернённое Префикс "Гнетущий" (Уровень: 6) — Урон, Физический, Атака }',
+      '65(65-84)% увеличение физического урона',
+    ].join('\n')
+  ).item;
+  assert.equal(meta.desecrated, true);
+  assert.equal(meta.fractured, false);
+});

@@ -5,7 +5,7 @@ const { cleanLine, containsCyrillic } = require('./text');
 const MAX_ITEM_TEXT_LENGTH = 60000;
 const SEPARATOR = /^\s*-{6,}\s*$/;
 const STATUS_LINE =
-  /^(?:corrupted|оскверн[её]нн(?:ый|ая|ое)|осквернено|fractured item|split|mirrored|unidentified|identified|раздел[её]нный предмет|отраж[её]нный предмет|неопознанный)$/i;
+  /^(?:corrupted|оскверн[её]нн(?:ый|ая|ое)|осквернено|fractured item|split|mirrored|unidentified|identified|sanctified|desecrated|twice corrupted|фрагментированный предмет|расколотый предмет|раздел[её]нный предмет|отраж[её]нный предмет|неопознанный|опознанный|освящ[её]нн(?:ый|ая|ое)|освящено|очерн[её]нн(?:ый|ая|ое)|очернено|дважды оскверн[её]нн(?:ый|ая|ое)|дважды осквернено)$/i;
 
 /**
  * Служебные строки блока свойств и требований всегда имеют вид "Метка: ..."
@@ -28,6 +28,21 @@ const HEADER_LABELS = {
   quality: /^(?:quality|качество)\s*:\s*\+?(\d+)%/i,
   stackSize: /^(?:stack size|размер стопки|количество)\s*:\s*(\d+)(?:\s*\/\s*(\d+))?/i,
   sockets: /^(?:sockets|гн[её]зда)\s*:\s*(.+)$/i,
+};
+
+// Боевые и защитные свойства из блока характеристик предмета. Значения могут
+// сопровождаться пометкой «(augmented)» / «(усилено)» — она отбрасывается.
+const PROPERTY_LABELS = {
+  physicalDamage: /^(?:physical damage|физический урон)\s*:\s*(.+)$/i,
+  elementalDamage: /^(?:elemental damage|урон от стихий)\s*:\s*(.+)$/i,
+  chaosDamage: /^(?:chaos damage|урон от хаоса)\s*:\s*(.+)$/i,
+  attacksPerSecond: /^(?:attacks per second|атак(?:и)? в секунду)\s*:\s*(.+)$/i,
+  criticalStrikeChance: /^(?:critical strike chance|шанс критического удара|критический шанс)\s*:\s*(.+)$/i,
+  armour: /^(?:armour|броня)\s*:\s*(.+)$/i,
+  evasion: /^(?:evasion rating|уклонение|рейтинг уклонения)\s*:\s*(.+)$/i,
+  energyShield: /^(?:energy shield|энергетический щит)\s*:\s*(.+)$/i,
+  runicWard: /^(?:runic ward|рунический барьер|руническая защита)\s*:\s*(.+)$/i,
+  spirit: /^(?:spirit|дух)\s*:\s*(.+)$/i,
 };
 
 const RARITY_ALIASES = new Map([
@@ -76,6 +91,49 @@ function firstMatch(lines, pattern) {
     if (match) return match;
   }
   return null;
+}
+
+/**
+ * Число из строки свойства: «1,60» → 1.6, «1 234» → 1234, «5.00%» → 5.
+ * Пометки вида «(augmented)» / «(усилено)» игнорируются.
+ */
+function parseDisplayNumber(raw) {
+  if (raw == null) return null;
+  const text = String(raw).replace(/\u00A0/g, ' ').replace(/\([^)]*\)/g, ' ').trim();
+  const match = /^([0-9][0-9\s.,]*)/.exec(text);
+  if (!match) return null;
+  let number = match[1].trim();
+  if (/^\d{1,3}(?: \d{3})+(?:[.,]\d+)?$/.test(number)) number = number.replace(/ /g, '').replace(',', '.');
+  else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(number)) number = number.replace(/,/g, '');
+  else number = number.replace(',', '.');
+  const value = Number(number);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Диапазоны урона: «58-119», «10-20, 30-40» → суммарные min/max. */
+function parseDamageRanges(raw) {
+  if (raw == null) return null;
+  const text = String(raw).replace(/\u00A0/g, ' ').replace(/\([^)]*\)/g, ' ');
+  const pairs = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)/g)];
+  if (pairs.length) {
+    let min = 0;
+    let max = 0;
+    for (const pair of pairs) {
+      const low = parseDisplayNumber(pair[1]);
+      const high = parseDisplayNumber(pair[2]);
+      if (low == null || high == null) continue;
+      min += low;
+      max += high;
+    }
+    if (min !== 0 || max !== 0) return { min: Math.min(min, max), max: Math.max(min, max) };
+  }
+  const single = parseDisplayNumber(text);
+  return single == null ? null : { min: single, max: single };
+}
+
+function propertyValue(lines, pattern) {
+  const match = firstMatch(lines, pattern);
+  return match ? cleanLine(match[1]) : null;
 }
 
 /**
@@ -178,7 +236,29 @@ function parseItemText(rawText) {
   const socketsMatch = firstMatch(allLines, HEADER_LABELS.sockets);
 
   const rarity = canonicalRarity(rarityRaw);
-  const corrupted = allLines.some((line) => /^(?:corrupted|оскверн[её]нн(?:ый|ая|ое)|осквернено)$/i.test(line.trim()));
+  const lineIs = (pattern) => allLines.some((line) => pattern.test(line.trim()));
+  const twiceCorrupted = lineIs(/^(?:twice corrupted|дважды оскверн[её]нн(?:ый|ая|ое)|дважды осквернено)$/i);
+  const corrupted = lineIs(/^(?:corrupted|оскверн[её]нн(?:ый|ая|ое)|осквернено)$/i) || twiceCorrupted;
+  const unidentified = lineIs(/^(?:unidentified|неопознанный)$/i);
+  const fractured = lineIs(/^(?:fractured item|фрагментированный предмет|расколотый предмет)$/i);
+  const split = lineIs(/^(?:split|раздел[её]нный предмет)$/i);
+  const mirrored = lineIs(/^(?:mirrored|отраж[её]нный предмет)$/i);
+  const sanctified = lineIs(/^(?:sanctified|освящ[её]нн(?:ый|ая|ое)|освящено)$/i);
+  const desecrated =
+    lineIs(/^(?:desecrated|очерн[её]нн(?:ый|ая|ое)|очернено)$/i) ||
+    allLines.some((line) => /^\{.*\}$/.test(line) && /(?:desecrated|очерн[её]н)/i.test(line)) ||
+    modLines.some((line) => /(?:^|\s)\(desecrated\)|очерн[её]нн/i.test(line.text));
+
+  const physicalDamage = parseDamageRanges(propertyValue(allLines, PROPERTY_LABELS.physicalDamage));
+  const elementalDamage = parseDamageRanges(propertyValue(allLines, PROPERTY_LABELS.elementalDamage));
+  const chaosDamage = parseDamageRanges(propertyValue(allLines, PROPERTY_LABELS.chaosDamage));
+  const attacksPerSecond = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.attacksPerSecond));
+  const criticalStrikeChance = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.criticalStrikeChance));
+  const armour = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.armour));
+  const evasion = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.evasion));
+  const energyShield = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.energyShield));
+  const runicWard = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.runicWard));
+  const spirit = parseDisplayNumber(propertyValue(allLines, PROPERTY_LABELS.spirit));
 
   let sockets = [];
   let links = [];
@@ -225,6 +305,23 @@ function parseItemText(rawText) {
       sockets,
       links,
       corrupted,
+      unidentified,
+      fractured,
+      split,
+      mirrored,
+      sanctified,
+      twiceCorrupted,
+      desecrated,
+      physicalDamage,
+      elementalDamage,
+      chaosDamage,
+      attacksPerSecond,
+      criticalStrikeChance,
+      armour,
+      evasion,
+      energyShield,
+      runicWard,
+      spirit,
       sectionsCount: sections.length,
       mods: sections.slice(1).flat().filter((line) => !/^(?:requirements|требуется)\s*:/i.test(line)),
       modLines: modLines.map((line) => ({

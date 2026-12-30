@@ -236,6 +236,21 @@ async function fetchMissingExchange(names) {
   const zarokhRu = 'Ключ от Реликвария Зарока: Противление тьме';
   aliases.exchange[slugKey(zarokhEn)] = zarokhRu;
   addRu(zarokhRu, zarokhEn, 'exchange');
+  // Неогранённые камни: poe.ninja отдаёт уровни отдельными позициями, а в
+  // сводных таблицах poe2db их может не быть. Русские шаблоны взяты из
+  // официального каталога Trade2 («Неогранённый камень умения (уровень N)»).
+  const uncutTemplates = {
+    Skill: 'Неогранённый камень умения',
+    Support: 'Неогранённый камень поддержки',
+    Spirit: 'Неогранённый камень духа',
+  };
+  for (const enName of catalog.exchange.UncutGems || []) {
+    const match = /^Uncut (Skill|Support|Spirit) Gem \(Level (\d+)\)$/.exec(enName);
+    if (!match) continue;
+    const ruName = `${uncutTemplates[match[1]]} (уровень ${match[2]})`;
+    aliases.exchange[slugKey(enName)] = ruName;
+    addRu(ruName, enName, 'exchange');
+  }
   // Пересчитываем итоговую статистику после ручных дополнений.
   for (const [type, names] of Object.entries(catalog.exchange)) {
     const matched = names.filter((enName) => Boolean(aliases.exchange[slugKey(enName)])).length;

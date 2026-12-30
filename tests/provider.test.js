@@ -98,7 +98,7 @@ test('normalizeStash сохраняет базу, предложения, оск
 test('списки категорий покрывают исследованный публичный API', () => {
   assert.deepEqual(
     EXCHANGE_CATEGORIES.map((c) => c.type),
-    ['Currency', 'Fragments', 'Essences', 'Runes', 'SoulCores', 'Expedition', 'Ritual', 'Delirium', 'Breach', 'Abyss']
+    ['Currency', 'Fragments', 'Essences', 'Runes', 'SoulCores', 'Expedition', 'Ritual', 'Delirium', 'Breach', 'Abyss', 'UncutGems']
   );
   assert.deepEqual(
     UNIQUE_CATEGORIES.map((c) => c.type),

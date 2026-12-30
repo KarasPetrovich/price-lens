@@ -151,6 +151,7 @@
     if (item.itemClass) badges.push(`<span class="badge">${esc(item.itemClass)}</span>`);
     if (Number.isFinite(item.itemLevel)) badges.push(`<span class="badge">Уровень ${esc(item.itemLevel)}</span>`);
     if (item.corrupted) badges.push('<span class="badge danger">Осквернён</span>');
+    if (item.unidentified) badges.push('<span class="badge">Не опознан</span>');
     const showBase =
       item.baseType &&
       String(item.baseType).trim().toLowerCase() !== String(item.name || '').trim().toLowerCase();
@@ -310,6 +311,24 @@
     return `Статы не участвовали в фильтре · распознано ${market.statCount}`;
   }
 
+  function marketFilterNotes(market) {
+    const labels = { pdps: 'pDPS', edps: 'eDPS', dps: 'DPS', ar: 'броня', ev: 'уклонение', es: 'ЭЩ', ward: 'барьер', spirit: 'дух' };
+    const freshness = { '1hour': '1 час', '3hours': '3 часа', '12hours': '12 часов', '1day': '1 день', '3days': '3 дня', '1week': 'неделя' };
+    const notes = [];
+    const filters = market.appliedFilters;
+    if (filters) {
+      for (const [key, value] of Object.entries(filters.equipment || {})) {
+        if (value && Number.isFinite(Number(value.min))) notes.push(`${labels[key] || key} ≥ ${formatNumber(value.min, 'mini')}`);
+      }
+      if (filters.type?.ilvl?.min) notes.push(`ilvl ≥ ${formatInteger(filters.type.ilvl.min)}`);
+      if (filters.type?.quality?.min) notes.push(`качество ≥ ${formatInteger(filters.type.quality.min)}%`);
+      if (filters.freshness) notes.push(`свежесть: ${freshness[filters.freshness] || filters.freshness}`);
+    }
+    if (Number(market.outliersRemoved) > 0) notes.push(`выбросы: −${formatInteger(market.outliersRemoved)}`);
+    if (market.cached) notes.push(`из кэша${market.cacheAgeMs ? ` ${Math.max(1, Math.round(Number(market.cacheAgeMs) / 1000))} с` : ''}`);
+    return notes;
+  }
+
   function marketStatsHtml(market) {
     const stats = Array.isArray(market.stats) ? market.stats : [];
     const shown = stats.slice(0, 5);
@@ -318,6 +337,8 @@
     html +=
       '<div class="market-evidence-head"><span class="stats-glyph" aria-hidden="true">≡</span>' +
       `<b>${esc(marketStatsSummary(market))}</b></div>`;
+    const filterNotes = marketFilterNotes(market);
+    if (filterNotes.length) html += `<div class="market-filters">${esc(filterNotes.join(' · '))}</div>`;
     if (shown.length) {
       html += '<div class="mod-chips">';
       html += shown.map((stat) => `<span class="mod-chip" title="${esc(stat.raw)}">${esc(stat.raw)}</span>`).join('');
@@ -423,6 +444,38 @@
       html += '<span class="category-tag">Официальная торговля</span>';
       html += '</div>';
       html += marketStatsHtml(market);
+    } else if (state.unidentified && Array.isArray(state.unidentified.candidates) && state.unidentified.candidates.length) {
+      // Неопознанный уникальный предмет: имя скрыто, известна только база.
+      // Показываем возможные уникальные предметы на этой базе и диапазон цен.
+      const info = state.unidentified;
+      const candidates = info.candidates.slice(0, 8);
+      const values = candidates.flatMap((candidate) => [candidate.minDivineValue, candidate.maxDivineValue]).filter(Number.isFinite);
+      const min = Number.isFinite(info.range?.min) ? info.range.min : Math.min(...values);
+      const max = Number.isFinite(info.range?.max) ? info.range.max : Math.max(...values);
+      html +=
+        '<div class="unid">' +
+        '<span class="unid-icon">?</span>' +
+        '<div class="unid-copy">' +
+        '<div class="price-topline"><span class="eyebrow">Неопознанный уникальный предмет</span></div>' +
+        `<h2 class="unid-title">Возможные варианты на базе «${esc(info.baseType || item.baseType || item.name || '')}»</h2>` +
+        '<ul class="unid-list">' +
+        candidates
+          .map((candidate) => {
+            const name = candidate.displayNameRu || candidate.name;
+            const low = Number(candidate.minDivineValue);
+            const high = Number(candidate.maxDivineValue);
+            const price = Number.isFinite(low) && Number.isFinite(high) && high > low
+              ? `${formatNumber(low, 'mini')} – ${formatNumber(high, 'mini')} Divine`
+              : `${formatNumber(low, 'mini')} Divine`;
+            return `<li><span class="unid-name"><b>${esc(name)}</b>${candidate.name && name !== candidate.name ? `<small>${esc(candidate.name)}</small>` : ''}</span><span class="unid-price">${esc(price)}</span></li>`;
+          })
+          .join('') +
+        '</ul>' +
+        (Number.isFinite(min) && Number.isFinite(max) && max > min
+          ? `<div class="unid-range"><span>ДИАПАЗОН</span><b>${esc(formatNumber(min, 'mini'))} – ${esc(formatNumber(max, 'mini'))} Divine</b></div>`
+          : '') +
+        '<p class="unid-note">Имя скрыто до опознания. Цены — по котировкам poe.ninja для опознанных версий.</p>' +
+        '</div></div>';
     } else if (state.found && quote) {
       const mainCurrency = chooseMainCurrency(quote);
       const mainValue = currencyValue(quote, mainCurrency);
