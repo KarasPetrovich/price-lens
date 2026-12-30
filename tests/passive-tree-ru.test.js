@@ -262,3 +262,55 @@ test('связи PoB сохранены полностью: все рёбра, �
   assert.ok(i144 >= 0);
   assert.equal(ruTree.nodes['144'].co[i144], 2147483647);
 });
+
+test('hideConnection из официального экспорта GGG: 19 узлов, связи к ним не рисуются', () => {
+  const hcIds = Object.values(ruTree.nodes).filter((n) => n.hc).map((n) => n.i).sort((a, b) => a - b);
+  assert.deepEqual(hcIds, [110, 8478, 8525, 9997, 13437, 13772, 16276, 18262, 18378, 20195, 22908, 25438, 32805, 46444, 49122, 49340, 60913, 61039, 64962]);
+  assert.equal(ruTree.ru.counts.hideConnections, 19);
+  // В PoB флаг isHideConnection стоит только у 7 узлов (все — Weapon Mastery), остальные 12
+  // приходят только из выгрузки GGG. Например, «Internal Layer» и «Leather Bindings».
+  for (const id of ['110', '8525', '9997', '13772', '16276', '20195', '22908', '25438', '49340', '60913', '61039', '64962']) {
+    assert.equal(ruTree.nodes[id].hc, 1, `узел ${id} помечен hideConnection`);
+  }
+  for (const id of ['8478', '13437', '18262', '18378', '32805', '46444', '49122']) {
+    assert.equal(ruTree.nodes[id].hc, 1, `оружие ${id} помечено hideConnection`);
+  }
+  // hc-узлы не имеют собственных связей: в графе они висят только входящими рёбрами.
+  for (const id of hcIds) assert.equal(ruTree.nodes[id].c.length, 0, `hc-узел ${id} без c`);
+  // Все 19 входящих рёбер действительно есть в данных (иначе фильтр ничего бы не менял).
+  let incomingEdges = 0;
+  for (const node of Object.values(ruTree.nodes)) {
+    for (const to of node.c || []) if (ruTree.nodes[to] && ruTree.nodes[to].hc) incomingEdges++;
+  }
+  assert.equal(incomingEdges, 19);
+});
+
+test('точные центры дуг из GGG (ec): 1 790 узлов, 2 231 связь, 1 995 ненулевых орбит', () => {
+  const nodes = Object.values(ruTree.nodes);
+  const withEc = nodes.filter((n) => Array.isArray(n.ec) && n.ec.length);
+  assert.equal(withEc.length, 1790);
+  let entries = 0;
+  let nonzero = 0;
+  let withCenter = 0;
+  let withAnyCenter = 0;
+  for (const node of withEc) {
+    entries += node.ec.length;
+    for (const conn of node.ec) {
+      assert.ok(Number.isFinite(Number(conn.to)), `ec.to узла ${node.i}`);
+      if (Number.isFinite(conn.orbitX) && Number.isFinite(conn.orbitY)) withAnyCenter++;
+      if (Number(conn.orbit) !== 0) {
+        nonzero++;
+        assert.ok(Number.isFinite(conn.orbitX) && Number.isFinite(conn.orbitY), `центр дуги ${node.i}→${conn.to}`);
+        withCenter++;
+      }
+    }
+  }
+  assert.equal(entries, 2231);
+  assert.equal(nonzero, 1995);
+  assert.equal(withCenter, 1995);
+  assert.equal(withAnyCenter, 1999);
+  assert.deepEqual(ruTree.nodes['16'].ec, [{ to: 41619, orbit: 6, orbitX: 16147.8, orbitY: 6724.33 }]);
+  assert.deepEqual(ruTree.nodes['74'].ec[0], { to: 24475, orbit: 8, orbitX: 18450.4, orbitY: -6607.03 });
+  // Центр из GGG — не то же самое, что формула PoB: у узла 16 орбита PoB 7, а в игре центр 16147.8/6724.33.
+  assert.equal(ruTree.nodes['16'].co[0], 7);
+});

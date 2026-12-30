@@ -30,6 +30,7 @@ const crypto = require('node:crypto');
 const ROOT = path.join(__dirname, '..');
 const CACHE_DIR = path.join(__dirname, '.cache', 'poe2db-tree');
 const DATA_URL = 'https://poe2db.tw/data/passive-skill-tree/1.0/data_ru.json';
+const GGG_DATA_URL = 'https://raw.githubusercontent.com/grindinggear/poe2-skilltree-export/main/data.json';
 const ASSET_BASE = 'https://poe2db.tw/data/passive-skill-tree/1.0/assets/';
 const ICON_BASE = 'https://poe2db.tw/image/';
 const REFERER = 'https://poe2db.tw/ru/passive-skill-tree/';
@@ -150,6 +151,25 @@ async function loadTreeData() {
   return JSON.parse(buf.toString('utf8'));
 }
 
+/** Официальный экспорт GGG: нужен флаг hideConnection (в PoB он есть только у 7 узлов, в игре — у 19). */
+async function loadHideConnections() {
+  const cacheFile = path.join(CACHE_DIR, 'ggg-data.json');
+  let data;
+  if (!REFRESH && fs.existsSync(cacheFile)) {
+    data = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  } else {
+    process.stdout.write('Скачиваю официальный экспорт GGG (hideConnection)…\n');
+    const buf = await fetchBuffer(GGG_DATA_URL);
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    fs.writeFileSync(cacheFile, buf);
+    data = JSON.parse(buf.toString('utf8'));
+  }
+  return new Set(Object.values(data.nodes || {})
+    .filter((node) => node && node.hideConnection)
+    .map((node) => Number(node.skill))
+    .filter(Number.isFinite));
+}
+
 async function ensureAsset(file) {
   const target = path.join(ASSET_DIR, file);
   const cached = path.join(CACHE_DIR, 'assets', path.basename(file));
@@ -208,6 +228,7 @@ async function main() {
   const ruNodes = data.nodes || {};
   const ruClasses = data.classes || [];
   const ruOverrides = data.skillOverrides || {};
+  const hideConnections = await loadHideConnections();
 
   // Внутренние имена классов PoE2DB (префикс id восхождений: Witch1 → Witch…)
   // совпадают с id классов в PoB.
@@ -249,6 +270,7 @@ async function main() {
     node.gr = ru.group;
     node.orb = ru.orbit;
     node.oi = ru.orbitIndex;
+    if (hideConnections.has(node.i)) node.hc = 1;
     if (node.a) node.aRu = pobAscRu[node.a] || (ru.ascendancyName && ascNames[ru.ascendancyName]) || node.a;
     // У стартов восхождений в выгрузке иногда старое имя узла — берём официальное имя восхождения.
     if ((node.f & 16) && node.aRu && /[А-Яа-яЁё]/.test(node.aRu)) node.nr = node.aRu;
@@ -325,6 +347,7 @@ async function main() {
       ascendancies: Object.values(pobAscRu).length,
       icons: Object.keys(normalCoords).length + Object.keys(notableCoords).length + Object.keys(keystoneCoords).length,
       masteryIcons: Object.keys(mastery.map).length,
+      hideConnections: hideConnections.size,
     },
     classNames,
     ascNames: pobAscRu,

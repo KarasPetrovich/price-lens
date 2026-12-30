@@ -1117,7 +1117,7 @@
     let delta = a2 - a1;
     while (delta > Math.PI) delta -= Math.PI * 2;
     while (delta < -Math.PI) delta += Math.PI * 2;
-    return { a, b, straight: false, cx, cy, radius, a1, delta };
+    return { a, b, from, to, straight: false, cx, cy, radius, a1, delta };
   }
 
   function buildSegments() {
@@ -1131,9 +1131,10 @@
     };
     const list = [];
     const seen = new Set();
-    // PoB хранит каждую связь обычно только у одного узла, с полем orbit (знак задаёт сторону дуги).
-    // Поэтому идём по всем c/co, а не по «connId < node.i» (иначе теряется половина рёбер),
-    // и схлопываем пару только если связь записана с двух сторон.
+    // PoB хранит каждую связь обычно только у одного узла (c — цель, co — орбита PoB).
+    // Поэтому идём по всем c, а не по «connId < node.i» (иначе теряется половина рёбер),
+    // и схлопываем пару, только если связь записана с двух сторон. Геометрию дуг задают
+    // ec (точные центры из экспорта GGG) и gx/gy (центр группы PoB), а не co.
     for (const node of Object.values(nodes)) {
       const conns = node.c || [];
       for (let k = 0; k < conns.length; k++) {
@@ -1145,43 +1146,37 @@
         seen.add(pairKey);
         // В игре дерево восхождений отдельное: не рисуем длинные связи «старт класса → колесо восхождения».
         if (Boolean(node.a) !== Boolean(other.a)) continue;
-        let from = node;
-        let to = other;
-        let orbit = Number(node.co && node.co[k]) || 0;
-        if (radiusOf(orbit) == null) {
-          const otherConns = other.c || [];
-          const j = otherConns.indexOf(node.i);
-          if (j >= 0) {
-            const otherOrbit = Number(other.co && other.co[j]) || 0;
-            if (radiusOf(otherOrbit) != null || orbit === 0) {
-              from = other;
-              to = node;
-              orbit = otherOrbit;
-            }
-          }
-        }
+        // В игре не рисуются связи, касающиеся мастерств и узлов с hideConnection:
+        // мастерства остаются на карте отдельными значками в центрах созвездий, а их
+        // соединители скрыты (как в эталонном рендерере и клиенте игры).
+        if ((node.f & 64) || (other.f & 64) || node.hc || other.hc) continue;
+        // Точные центры дуг из официального экспорта GGG (ec, приходит из данных PoE2DB):
+        // клиент игры рисует соединители по ним. Формула PoB BuildConnector не подходит:
+        // у 245 рёбер восхождений её центры расходятся с GGG-центрами, а у 222 рёбер
+        // PoB считает орбиту ненулевой там, где игра рисует прямую.
+        const findEc = (u, v) => (u.ec || []).find((e) => e && Number(e.to) === v.i) || null;
+        const meta = findEc(node, other) || findEc(other, node);
         let seg = { a: node, b: other, straight: true };
-        if (orbit !== 0) {
-          // Формула PoB2 PassiveTree:BuildConnector для связи с ненулевой орбитой.
-          const r = radiusOf(orbit);
-          if (r != null) {
-            const dx = to.x - from.x;
-            const dy = to.y - from.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist > 0 && dist < r * 2) {
-              const perp = Math.sqrt(Math.max(0, r * r - dist * dist / 4)) * (orbit > 0 ? 1 : -1);
-              const cx = from.x + dx / 2 + perp * (dy / dist);
-              const cy = from.y + dy / 2 - perp * (dx / dist);
-              seg = makeArcSegment(node, other, from, to, cx, cy, r);
+        // Центры GGG заданы в игровых координатах, а узлы восхождений у нас компактно
+        // разложены по PoB — для них центры GGG не подходят, там только центр группы.
+        if (!node.a && meta && Number(meta.orbit) !== 0 && Number.isFinite(meta.orbitX) && Number.isFinite(meta.orbitY)) {
+          // Дуга ровно по центру из выгрузки игры (основное дерево: 1 748 дуг, оба конца
+          // лежат на окружности с точностью до 0,1 ед.).
+          const r = Math.hypot(node.x - meta.orbitX, node.y - meta.orbitY);
+          if (r > 0) { seg = makeArcSegment(node, other, node, other, meta.orbitX, meta.orbitY, r); seg.arcSource = 'ggg'; }
+        } else {
+          // Дуга вокруг центра группы. Для основного дерева группа совпадает с GGG (gr),
+          // а в восхождениях PoB перегруппировывает узлы, поэтому там сверяем сам центр
+          // группы PoB (gx/gy) — иначе получались дуги не вокруг того центра.
+          const sameGroup = node.a ? (node.gx === other.gx && node.gy === other.gy) : (node.gr != null && node.gr === other.gr);
+          if (sameGroup && node.orb === other.orb && node.orb > 0) {
+            const r = radiusOf(node.orb);
+            const gx = Number(node.gx);
+            const gy = Number(node.gy);
+            if (r != null && Number.isFinite(gx) && Number.isFinite(gy)) {
+              seg = makeArcSegment(node, other, node, other, gx, gy, r);
+              seg.arcSource = 'group';
             }
-          }
-        } else if (from.gr != null && from.gr === to.gr && from.orb === to.orb) {
-          // Узлы на одной орбите одной группы: дуга вокруг центра группы.
-          const r = radiusOf(from.orb);
-          const gx = Number(from.gx);
-          const gy = Number(from.gy);
-          if (r != null && Number.isFinite(gx) && Number.isFinite(gy)) {
-            seg = makeArcSegment(node, other, from, to, gx, gy, r);
           }
         }
         list.push(seg);
@@ -1197,6 +1192,9 @@
       ctx.lineTo(seg.b.x, seg.b.y);
       return;
     }
+    // Без moveTo canvas соединял бы конец предыдущего сегмента с началом дуги
+    // прямой линией — именно это давало «лишние связи» поверх дерева.
+    ctx.moveTo(seg.from.x, seg.from.y);
     ctx.arc(seg.cx, seg.cy, seg.radius, seg.a1, seg.a1 + seg.delta, seg.delta < 0);
   }
 
@@ -1347,28 +1345,42 @@
       if (!batch) { batch = { style, widthPx, list: [] }; batches.set(key, batch); }
       batch.list.push(seg);
     };
+    const scale = tr.scale;
+    // Как в игре и в эталонном рендерере: только оба выделенных конца дают золотую
+    // линию; невыделенные — коричневые. Толщина растёт при приближении.
+    const defaultWidth = Math.max(1.1, 9 * scale);
+    const allocatedWidth = Math.max(2.4, 14 * scale);
     for (const seg of buildSegments()) {
       const a = seg.a, b = seg.b;
       if (!visibleIds.has(a.i) && !visibleIds.has(b.i)) continue;
       const allocA = allocated.has(a.i), allocB = allocated.has(b.i);
       const edgeKey = a.i < b.i ? `${a.i}-${b.i}` : `${b.i}-${a.i}`;
-      if (previewEdges.has(edgeKey)) addSegment('preview', 'rgba(124, 200, 255, 0.95)', 2.0, seg);
-      else if (allocA && allocB) addSegment('alloc', 'rgba(243, 201, 128, 0.9)', 1.9, seg);
-      else if (allocA || allocB) addSegment('half', 'rgba(243, 201, 128, 0.3)', 1.1, seg);
-      else if (previewNodes.has(a.i) || previewNodes.has(b.i)) addSegment('preview-dim', 'rgba(124, 200, 255, 0.45)', 1.5, seg);
-      else addSegment('default', 'rgba(128, 146, 186, 0.13)', Math.max(0.65, Math.min(1.15, tr.scale * 55)), seg);
+      if (previewEdges.has(edgeKey)) addSegment('preview', 'rgba(124, 200, 255, 0.95)', Math.max(2.6, 16 * scale), seg);
+      else if (allocA && allocB) addSegment('alloc', '#e8c46a', allocatedWidth, seg);
+      else if (previewNodes.has(a.i) || previewNodes.has(b.i)) addSegment('preview-dim', 'rgba(124, 200, 255, 0.5)', Math.max(1.8, 12 * scale), seg);
+      // Цвет невыделенных линий — как в игре (тёмно-коричневый) и в эталонном рендерере.
+      else addSegment('default', '#4f4636', defaultWidth, seg);
     }
     for (const [key, batch] of batches) {
-      if (key === 'alloc' || key === 'preview') {
+      if (key === 'preview') {
         ctx.beginPath();
         for (const seg of batch.list) traceSegment(ctx, seg);
-        ctx.strokeStyle = key === 'alloc' ? 'rgba(243, 201, 128, 0.16)' : 'rgba(124, 200, 255, 0.16)';
-        ctx.lineWidth = (key === 'alloc' ? 6.5 : 7) * px;
+        ctx.strokeStyle = 'rgba(124, 200, 255, 0.16)';
+        ctx.lineWidth = 7 * px;
+        ctx.stroke();
+      }
+      if (key === 'alloc') {
+        // Мягкое золотое свечение выделенного пути, как в игре (сама линия — без изменений).
+        ctx.beginPath();
+        for (const seg of batch.list) traceSegment(ctx, seg);
+        ctx.strokeStyle = 'rgba(232, 196, 106, 0.13)';
+        ctx.lineWidth = (batch.widthPx + 6) * px;
         ctx.stroke();
       }
       ctx.beginPath();
       for (const seg of batch.list) traceSegment(ctx, seg);
       ctx.strokeStyle = batch.style;
+      // widthPx уже задана в экранных пикселях; canvas масштабирован на tr.scale.
       ctx.lineWidth = batch.widthPx * px;
       ctx.stroke();
     }
@@ -1541,6 +1553,8 @@
       const segments = drawState.segments ? drawState.segments.list : [];
       canvas.parentElement.dataset.links = String(segments.length);
       canvas.parentElement.dataset.arcs = String(segments.filter((s) => !s.straight).length);
+      canvas.parentElement.dataset.arcsGgg = String(segments.filter((s) => s.arcSource === 'ggg').length);
+      canvas.parentElement.dataset.arcsGroup = String(segments.filter((s) => s.arcSource === 'group').length);
       canvas.parentElement.dataset.preview = preview ? [...preview.path].join(',') : '';
     }
   }
