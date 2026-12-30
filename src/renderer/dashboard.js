@@ -245,7 +245,7 @@
   // ─────────────────────────── навигация ───────────────────────────
 
   function setView(view) {
-    if (!['overview', 'search', 'advisor', 'optimizer', 'lab', 'craft', 'history', 'settings'].includes(view)) return;
+    if (!['overview', 'search', 'advisor', 'optimizer', 'lab', 'craft', 'stash', 'history', 'settings'].includes(view)) return;
     state.view = view;
     $$('.nav-item').forEach((button) => button.classList.toggle('is-active', button.dataset.view === view));
     $$('[data-view-panel]').forEach((panel) => panel.classList.toggle('is-active', panel.dataset.viewPanel === view));

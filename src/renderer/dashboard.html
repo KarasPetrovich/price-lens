@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="optimizer.css" />
     <link rel="stylesheet" href="lab.css" />
     <link rel="stylesheet" href="craft.css" />
+    <link rel="stylesheet" href="stash.css" />
   </head>
   <body>
     <div class="app-shell">
@@ -50,6 +51,11 @@
           <button class="nav-item" type="button" data-view="craft">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14.5 4.5 19.5 9.5 8.6 20.4a1.2 1.2 0 0 1-1.7 0l-3.3-3.3a1.2 1.2 0 0 1 0-1.7L14.5 4.5Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M12.2 6.8l5 5M7.6 11.4l5 5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
             <span>Конфигуратор крафта</span>
+          </button>
+          <button class="nav-item" type="button" data-view="stash">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8.8 12 4l8 4.8v9.7H4V8.8Z" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M4 10.4h16M12 4v6.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><rect x="10.2" y="12.4" width="3.6" height="3.2" rx=".8" stroke="currentColor" stroke-width="1.3"/></svg>
+            <span>Тайник</span>
+            <span class="nav-badge" id="stash-count" hidden>0</span>
           </button>
           <button class="nav-item" type="button" data-view="history">
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.3" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.4V12l3.1 1.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -288,6 +294,24 @@
           </div>
         </section>
 
+        <!-- ───────────────────────── ТАЙНИК ───────────────────────── -->
+        <section class="view" id="view-stash" data-view-panel="stash">
+          <div class="page-head page-head-row stash-page-head">
+            <div>
+              <div class="eyebrow">УЧЁТ СТОИМОСТИ</div>
+              <h1 class="page-title">Тайник</h1>
+              <p class="page-lead">Собирайте оценку тайника по предметам: включите режим сбора и проверяйте предметы привычным хоткеем. Каждое успешное нажатие добавляет предмет в активную вкладку, стаки учитываются целиком, а итог считается по ценам poe.ninja и Trade2. Работает без входа в аккаунт и видит даже приватные вкладки — но предметы нужно наводить вручную.</p>
+            </div>
+            <div class="stash-live-chip" id="stash-live-chip"><i></i><span>Режим сбора выключен</span></div>
+          </div>
+          <div id="stash-app" class="stash-app" aria-live="polite">
+            <div class="advisor-loading">
+              <div class="lens-spinner"></div>
+              <div><b>Загружаем смету тайника…</b><span>Читаем сохранённые вкладки и итоги</span></div>
+            </div>
+          </div>
+        </section>
+
         <!-- ───────────────────────── ИСТОРИЯ ───────────────────────── -->
         <section class="view" id="view-history" data-view-panel="history">
           <div class="page-head page-head-row">
@@ -477,7 +501,8 @@
     <script src="dashboard.js"></script>
     <script src="advisor.js"></script>
     <script src="optimizer.js"></script>
-    <script src="lab.js"></script>
-    <script src="craft.js"></script>
+<script src="lab.js"></script>
+<script src="craft.js"></script>
+<script src="stash.js"></script>
   </body>
 </html>

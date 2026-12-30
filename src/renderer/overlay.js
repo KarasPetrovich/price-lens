@@ -188,6 +188,35 @@
     );
   }
 
+  function stashNote(state) {
+    const info = state.stash;
+    if (!info || !info.collecting) return '';
+    if (info.added) {
+      const qty = Number(info.qty) || 1;
+      const itemTotal = Number(info.itemTotalDivine);
+      const total = Number(info.totalDivine);
+      return (
+        '<div class="stash-note is-added">' +
+        '<span class="stash-note-tag">ТАЙНИК</span>' +
+        `<span class="stash-note-main"><b>+${esc(formatNumber(itemTotal))} Divine</b>` +
+        (qty > 1 ? ` · ${esc(formatInteger(qty))} шт.` : '') +
+        ` · в «${esc(info.tabName || 'Основная')}»</span>` +
+        `<span class="stash-note-total">итого <b>${esc(formatNumber(total))} Divine</b></span>` +
+        '</div>'
+      );
+    }
+    const reason =
+      info.reason === 'tab-full'
+        ? 'В активной вкладке достигнут лимит строк — предмет не добавлен. Создайте новую вкладку.'
+        : 'Нет цены — предмет не добавлен в смету.';
+    return (
+      '<div class="stash-note is-warn">' +
+      '<span class="stash-note-tag">ТАЙНИК</span>' +
+      `<span class="stash-note-main">${esc(reason)}</span>` +
+      '</div>'
+    );
+  }
+
   function chooseMainCurrency(quote) {
     const name = String(quote.name || '').toLowerCase();
     if (name === 'divine orb' && Number.isFinite(quote.divineValue)) return 'divine';
@@ -442,6 +471,7 @@
       const notice = marketNotice(market);
       if (notice) html += `<div class="notice">${WARN_ICON}<span>${esc(notice)}</span></div>`;
     }
+    html += stashNote(state);
     html += footer(state);
     html += '</article>';
     return { html, color };

@@ -18,6 +18,7 @@ const {
 } = require('electron');
 const { SettingsStore } = require('./settings-store');
 const { HistoryStore } = require('./history-store');
+const { StashStore } = require('./stash-store');
 const { AdvisorStore } = require('./advisor-store');
 const { OptimizerService } = require('./optimizer-service');
 const { LabStore } = require('./lab-store');
@@ -27,6 +28,7 @@ const { CraftEngine } = require('../core/craft-engine');
 const craftRu = require('../core/craft-ru');
 const { PriceService } = require('../core/price-service');
 const { TradeMarketService } = require('../core/trade-market-service');
+const { summarize: summarizeStash, toCsv: stashToCsv, toExportJson: stashToExportJson, entryFromQuote, entryFromMarket } = require('../core/stash-ledger');
 const { getAdvisorCatalog, PROFILES } = require('../core/build-advisor');
 const { BuildMetaService } = require('../core/build-meta');
 const { parseItemText } = require('../core/item-parser');
@@ -69,6 +71,7 @@ if (!gotLock) {
 function main() {
   let settings = null;
   let history = null;
+  let stashStore = null;
   let advisorStore = null;
   let buildMeta = null;
   let optimizer = null;
@@ -230,6 +233,138 @@ function main() {
     };
   }
 
+  // ─────────────────────────── смета тайника ───────────────────────────
+
+  function stashRates() {
+    const rates = priceService?.index?.rates || {};
+    return {
+      exalted: Number(rates.exalted) > 0 ? Number(rates.exalted) : null,
+      chaos: Number(rates.chaos) > 0 ? Number(rates.chaos) : null,
+    };
+  }
+
+  function stashPayload() {
+    const ledger = stashStore.getLedger();
+    return {
+      ledger,
+      summary: summarizeStash(ledger, stashRates()),
+      rates: stashRates(),
+      league: priceService?.league || null,
+      hotkeyLabel: hotkeyLabel(settings?.get?.('hotkey') || 'CommandOrControl+D'),
+      version: PACKAGE_VERSION,
+    };
+  }
+
+  function emitStash() {
+    const payload = stashPayload();
+    broadcast('stash:changed', payload);
+    return payload;
+  }
+
+  /**
+   * Если включён режим сбора, добавляет успешную проверку в активную вкладку сметы.
+   * Возвращает краткую сводку для карточки оверлея; null — режим выключен.
+   */
+  function stashCapture(item, result, market = null) {
+    if (!stashStore || !stashStore.getCollecting()) return null;
+    const league = priceService?.league || market?.league || null;
+    let entry = null;
+    try {
+      entry = market
+        ? entryFromMarket(item, market, { league })
+        : entryFromQuote(item, result?.quote, { league });
+    } catch (error) {
+      log('stash entry failed', String(error));
+      entry = null;
+    }
+    if (!entry) return { collecting: true, added: false, reason: 'no-price' };
+    const added = stashStore.addEntry(entry);
+    if (!added.ok) return { collecting: true, added: false, reason: added.reason || 'not-added' };
+    const payload = emitStash();
+    return {
+      collecting: true,
+      added: true,
+      tabName: added.tab?.name || '',
+      qty: entry.qty,
+      itemTotalDivine: entry.qty * entry.unitDivine,
+      totalDivine: payload.summary.totalDivine,
+      count: payload.summary.count,
+      rows: payload.summary.rows,
+      league: entry.league || null,
+    };
+  }
+
+  function applyStashAction(input) {
+    const action = input && typeof input === 'object' ? input : {};
+    const type = String(action.type || '');
+    const tabId = typeof action.tabId === 'string' ? action.tabId : '';
+    const key = typeof action.key === 'string' ? action.key : '';
+    let result;
+    switch (type) {
+      case 'set-collecting':
+        result = stashStore.setCollecting(Boolean(action.enabled));
+        break;
+      case 'add-tab':
+        result = stashStore.addTab(typeof action.name === 'string' ? action.name : '');
+        break;
+      case 'rename-tab':
+        result = stashStore.renameTab(tabId, typeof action.name === 'string' ? action.name : '');
+        break;
+      case 'set-active-tab':
+        result = stashStore.setActiveTab(tabId);
+        break;
+      case 'delete-tab':
+        result = stashStore.deleteTab(tabId);
+        break;
+      case 'remove-row':
+        result = stashStore.removeRow(tabId, key);
+        break;
+      case 'clear-tab':
+        result = stashStore.clearTab(tabId);
+        break;
+      case 'clear-all':
+        result = stashStore.clearAll();
+        break;
+      case 'undo-last':
+        result = stashStore.undoLast();
+        break;
+      default:
+        result = { ok: false, reason: 'unknown-action' };
+    }
+    const payload = emitStash();
+    refreshTray();
+    return { ...payload, action: result };
+  }
+
+  async function exportStash(format) {
+    const kind = format === 'json' ? 'json' : 'csv';
+    const now = new Date();
+    const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const defaultPath = path.join(app.getPath('documents'), `Price Lens - тайник ${stamp}.${kind}`);
+    const options = {
+      title: 'Экспорт сметы тайника',
+      defaultPath,
+      filters:
+        kind === 'csv'
+          ? [{ name: 'Таблица CSV', extensions: ['csv'] }]
+          : [{ name: 'Данные JSON', extensions: ['json'] }],
+    };
+    try {
+      const win = dashboardWindow && !dashboardWindow.isDestroyed() ? dashboardWindow : null;
+      const chosen = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+      if (!chosen || chosen.canceled || !chosen.filePath) return { ok: false, canceled: true };
+      const ledger = stashStore.getLedger();
+      const rates = stashRates();
+      if (kind === 'csv') fs.writeFileSync(chosen.filePath, `\uFEFF${stashToCsv(ledger, rates)}`, 'utf8');
+      else fs.writeFileSync(chosen.filePath, JSON.stringify(stashToExportJson(ledger, rates, now.toISOString()), null, 2), 'utf8');
+      log('stash export', kind, chosen.filePath);
+      return { ok: true, filePath: chosen.filePath, format: kind };
+    } catch (error) {
+      log('stash export failed', String(error && error.message ? error.message : error));
+      return { ok: false, error: String(error && error.message ? error.message : error) };
+    }
+  }
+
   // ─────────────────────────── окна ───────────────────────────
 
   function createOverlayWindow() {
@@ -369,6 +504,17 @@ function main() {
         label: 'Скрыть карточку',
         enabled: overlayWindow ? overlayWindow.isVisible() : false,
         click: () => hideOverlay(),
+      },
+      {
+        label: 'Сбор в тайник',
+        type: 'checkbox',
+        checked: Boolean(stashStore && stashStore.getCollecting()),
+        click: (item) => {
+          if (!stashStore) return;
+          stashStore.setCollecting(Boolean(item && item.checked));
+          emitStash();
+          refreshTray();
+        },
       },
       {
         label: 'Обновить цены',
@@ -553,6 +699,7 @@ function main() {
       );
       const market = await tradeMarket.estimate(item, { league: priceService.league || undefined });
       const marketEntry = clientMarket(market);
+      const stashInfo = stashCapture(item, result, market);
       const state = {
         kind: 'result',
         found: Boolean(market.found),
@@ -564,6 +711,7 @@ function main() {
         variantUncertain: false,
         alternatives: [],
         rates: { ...priceService.index.rates },
+        stash: stashInfo || undefined,
         source: {
           name: 'pathofexile.com/trade2',
           league: priceService.league || null,
@@ -597,6 +745,7 @@ function main() {
     // непустой, повторная проверка после фонового обновления не требуется:
     // пользователь может просто нажать горячую клавишу ещё раз.
     const quote = result.found ? clientQuote(result.quote) : null;
+    const stashInfo = stashCapture(item, result, null);
     const state = {
       kind: 'result',
       found: result.found,
@@ -615,6 +764,7 @@ function main() {
           }))
         : [],
       rates: { ...priceService.index.rates },
+      stash: stashInfo || undefined,
     };
     await showOverlayState(state, geometry);
     const entry = pickHistoryEntry(item, result);
@@ -1168,6 +1318,9 @@ function main() {
       broadcast('history:changed', result);
       return result;
     });
+    ipcMain.handle('stash:get', () => stashPayload());
+    ipcMain.handle('stash:action', (_event, action) => applyStashAction(action));
+    ipcMain.handle('stash:export', (_event, format) => exportStash(format));
     ipcMain.handle('check:clipboard', async () => {
       return triggerPriceCheck('manual', { manualClipboard: true });
     });
@@ -1521,6 +1674,7 @@ function main() {
     const userData = app.getPath('userData');
     settings = new SettingsStore(path.join(userData, 'settings.json'));
     history = new HistoryStore(path.join(userData, 'history.json'));
+    stashStore = new StashStore(path.join(userData, 'stash.json'));
     advisorStore = new AdvisorStore(path.join(userData, 'advisor.json'));
     buildMeta = new BuildMetaService({ dataDir: path.join(userData, 'cache') });
     optimizer = new OptimizerService({ filePath: path.join(userData, 'optimizer.json') });

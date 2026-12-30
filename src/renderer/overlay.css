@@ -1169,3 +1169,57 @@ kbd {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ─────────── смета тайника: строка под карточкой ─────────── */
+
+.stash-note {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 20px 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #d8c7a2;
+  background: rgba(229, 188, 120, 0.075);
+  border: 1px solid rgba(229, 188, 120, 0.18);
+}
+
+.stash-note.is-warn {
+  color: #cbb58f;
+  background: rgba(229, 188, 120, 0.045);
+  border-color: rgba(229, 188, 120, 0.13);
+}
+
+.stash-note-tag {
+  flex: 0 0 auto;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  color: #e5bc78;
+}
+
+.stash-note-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stash-note-main b {
+  color: #ffe1a3;
+  font-weight: 700;
+}
+
+.stash-note-total {
+  flex: 0 0 auto;
+  color: #a79d89;
+  white-space: nowrap;
+}
+
+.stash-note-total b {
+  color: #f2d79f;
+  font-weight: 700;
+}
