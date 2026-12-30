@@ -406,11 +406,20 @@ function buildTree(constants) {
     // Та же формула, что в PoB2 (PassiveTree.lua): x = gx + sin(angle)·r, y = gy − cos(angle)·r.
     const x = Math.round(((Number(group.x) || 0) + Math.sin(angle) * radius) * 10) / 10;
     const y = Math.round(((Number(group.y) || 0) - Math.cos(angle) * radius) * 10) / 10;
+    // В PoB связи обычно односторонние (ребро лежит только у одного узла) и несут orbit —
+    // знак и номер орбиты для отрисовки дуги. Для связности графа c симметризуется в build-lab,
+    // а co (параллельно c) нужен рендереру, чтобы рисовать все рёбра и дуги как в PoB/игре.
+    const connections = (node.connections || [])
+      .map((conn) => ({ to: Number(conn.id), orbit: Number(conn.orbit) || 0 }))
+      .filter((conn) => Number.isFinite(conn.to));
     const entry = {
       i: Number(id),
       n: node.name || '',
       s: stats,
-      c: (node.connections || []).map((conn) => Number(conn.id)).filter(Number.isFinite),
+      c: connections.map((conn) => conn.to),
+      co: connections.map((conn) => conn.orbit),
+      gx: Math.round((Number(group.x) || 0) * 100) / 100,
+      gy: Math.round((Number(group.y) || 0) * 100) / 100,
       x,
       y,
       f: flags,

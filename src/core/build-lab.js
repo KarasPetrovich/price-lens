@@ -688,6 +688,11 @@ class BuildLab {
         if (parent.has(next)) continue;
         const node = this.tree.nodes[next];
         if (!this._nodeAllowed(node, state)) continue;
+        // Как в PoB/игре: сквозь старты классов и восхождений ходить нельзя, а основное
+        // дерево и дерево выбранного восхождения — отдельные графы (кроме стартов-источников).
+        if (this._isStartNode(node)) continue;
+        const current_node = this.tree.nodes[current];
+        if (current_node && node.a !== current_node.a) continue;
         parent.set(next, current);
         queue.push(next);
       }
@@ -740,9 +745,13 @@ class BuildLab {
       const current = queue.shift();
       for (const next of adj.get(current) || []) {
         if (reachable.has(next)) continue;
-        if (!this._nodeAllowed(this.tree.nodes[next], state)) continue;
-        if (!remaining.has(next) && !this._isStartNode(this.tree.nodes[next])) continue;
-        // Нельзя «проходить» сквозь стартовые узлы других классов/восхождений.
+        const nextNode = this.tree.nodes[next];
+        if (!this._nodeAllowed(nextNode, state)) continue;
+        // Старты классов/восхождений уже добавлены как источники; проходить сквозь них
+        // и смешивать основное дерево с деревом восхождения нельзя.
+        if (this._isStartNode(nextNode)) continue;
+        if (nextNode.a !== this.tree.nodes[current]?.a) continue;
+        if (!remaining.has(next)) continue;
         reachable.add(next);
         queue.push(next);
       }

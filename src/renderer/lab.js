@@ -724,6 +724,12 @@
     if (!node) return false;
     if (node.f & 128) return false;
     if (node.a && node.a !== state.ascendancy) return false;
+    // Узлы без единой связи (татуировки, дары предметов и т. п.) на дереве не показываем:
+    // в игре они не являются частью карты пассивов и не выделяются.
+    if (!(node.f & (16 | 32))) {
+      const adj = buildAdjacency().get(node.i);
+      if (!adj || !adj.length) return false;
+    }
     return true;
   }
   function nodeStatTexts(node, state) {
@@ -998,11 +1004,16 @@
   function buildAdjacency() {
     if (treeAdjacency) return treeAdjacency;
     const adj = new Map();
+    // В PoB связи в основном односторонние, поэтому граф для предпросмотра пути
+    // симметризуем точно так же, как build-lab._graph (иначе путь при наведении
+    // не совпадал бы с реальным путём при клике).
     for (const node of Object.values(tree.nodes)) {
       if (!adj.has(node.i)) adj.set(node.i, []);
       for (const conn of node.c || []) {
         if (!tree.nodes[conn]) continue;
+        if (!adj.has(conn)) adj.set(conn, []);
         adj.get(node.i).push(conn);
+        adj.get(conn).push(node.i);
       }
     }
     treeAdjacency = adj;
@@ -1028,8 +1039,14 @@
       let found = false;
       for (let head = 0; head < queue.length && !found; head++) {
         const cur = queue[head];
+        const curNode = tree.nodes[cur];
         for (const next of adj.get(cur) || []) {
           if (parent.has(next) || !allowed(next)) continue;
+          const nextNode = tree.nodes[next];
+          // Как в build-lab._bfsPath: старты — только источники, сквозь них не ходим;
+          // основное дерево и дерево выбранного восхождения не смешиваем.
+          if (nextNode.f & (16 | 32)) continue;
+          if (curNode && nextNode.a !== curNode.a) continue;
           parent.set(next, cur);
           if (next === targetId) { found = true; break; }
           queue.push(next);
@@ -1094,46 +1111,80 @@
     };
   }
 
+  function makeArcSegment(a, b, from, to, cx, cy, radius) {
+    const a1 = Math.atan2(from.y - cy, from.x - cx);
+    const a2 = Math.atan2(to.y - cy, to.x - cx);
+    let delta = a2 - a1;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    return { a, b, straight: false, cx, cy, radius, a1, delta };
+  }
+
   function buildSegments() {
     if (drawState.segments && drawState.segments.tree === tree) return drawState.segments.list;
     const nodes = tree.nodes;
     const constants = tree.constants || {};
     const orbitRadii = constants.orbitRadii || [];
-    const skillsPerOrbit = constants.skillsPerOrbit || [];
+    const radiusOf = (orbit) => {
+      const index = Math.abs(Number(orbit) || 0);
+      return index > 0 && orbitRadii[index] !== undefined ? orbitRadii[index] : null;
+    };
     const list = [];
+    const seen = new Set();
+    // PoB хранит каждую связь обычно только у одного узла, с полем orbit (знак задаёт сторону дуги).
+    // Поэтому идём по всем c/co, а не по «connId < node.i» (иначе теряется половина рёбер),
+    // и схлопываем пару только если связь записана с двух сторон.
     for (const node of Object.values(nodes)) {
-      for (const connId of node.c || []) {
-        if (connId < node.i) continue;
+      const conns = node.c || [];
+      for (let k = 0; k < conns.length; k++) {
+        const connId = conns[k];
         const other = nodes[connId];
         if (!other) continue;
+        const pairKey = node.i < connId ? `${node.i}-${connId}` : `${connId}-${node.i}`;
+        if (seen.has(pairKey)) continue;
+        seen.add(pairKey);
         // В игре дерево восхождений отдельное: не рисуем длинные связи «старт класса → колесо восхождения».
         if (Boolean(node.a) !== Boolean(other.a)) continue;
-        const isAsc = Boolean(node.a);
-        let conn = (node.ec || []).find((e) => e.to === connId);
-        if (!conn && other.ec) conn = other.ec.find((e) => e.to === node.i);
-        let radius = null;
-        let swap = false;
-        // Для колёс восхождений PoB переставляет узлы по кольцу, поэтому координаты orbitX/orbitY
-        // из сырой выгрузки туда не подходят — там рисуем прямые связи.
-        if (!isAsc && conn && conn.orbit > 0 && conn.orbitX !== undefined && conn.orbitY !== undefined) {
-          const r = orbitRadii[conn.orbit + 1];
-          if (Number.isFinite(r)) {
-            radius = r;
-            const side = (other.y - node.y) * conn.orbitX + (node.x - other.x) * conn.orbitY + (node.x * other.y - other.x * node.y);
-            swap = !(side > 0);
+        let from = node;
+        let to = other;
+        let orbit = Number(node.co && node.co[k]) || 0;
+        if (radiusOf(orbit) == null) {
+          const otherConns = other.c || [];
+          const j = otherConns.indexOf(node.i);
+          if (j >= 0) {
+            const otherOrbit = Number(other.co && other.co[j]) || 0;
+            if (radiusOf(otherOrbit) != null || orbit === 0) {
+              from = other;
+              to = node;
+              orbit = otherOrbit;
+            }
           }
         }
-        if (!isAsc && radius == null && node.gr != null && node.gr === other.gr && node.orb === other.orb) {
-          const orb = Math.abs(Number(node.orb) || 0);
-          const r = orbitRadii[orb];
-          const count = skillsPerOrbit[orb] || 0;
-          if (Number.isFinite(r) && r > 0 && count > 0) {
-            radius = r;
-            const diff = ((Number(node.oi) - Number(other.oi)) % count + count) % count;
-            swap = diff > count / 2;
+        let seg = { a: node, b: other, straight: true };
+        if (orbit !== 0) {
+          // Формула PoB2 PassiveTree:BuildConnector для связи с ненулевой орбитой.
+          const r = radiusOf(orbit);
+          if (r != null) {
+            const dx = to.x - from.x;
+            const dy = to.y - from.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 0 && dist < r * 2) {
+              const perp = Math.sqrt(Math.max(0, r * r - dist * dist / 4)) * (orbit > 0 ? 1 : -1);
+              const cx = from.x + dx / 2 + perp * (dy / dist);
+              const cy = from.y + dy / 2 - perp * (dx / dist);
+              seg = makeArcSegment(node, other, from, to, cx, cy, r);
+            }
+          }
+        } else if (from.gr != null && from.gr === to.gr && from.orb === to.orb) {
+          // Узлы на одной орбите одной группы: дуга вокруг центра группы.
+          const r = radiusOf(from.orb);
+          const gx = Number(from.gx);
+          const gy = Number(from.gy);
+          if (r != null && Number.isFinite(gx) && Number.isFinite(gy)) {
+            seg = makeArcSegment(node, other, from, to, gx, gy, r);
           }
         }
-        list.push({ a: node, b: other, radius, swap });
+        list.push(seg);
       }
     }
     drawState.segments = { tree, list };
@@ -1141,24 +1192,12 @@
   }
 
   function traceSegment(ctx, seg) {
-    const { a, b, radius, swap } = seg;
-    if (radius == null) {
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
+    if (seg.straight) {
+      ctx.moveTo(seg.a.x, seg.a.y);
+      ctx.lineTo(seg.b.x, seg.b.y);
       return;
     }
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len = Math.hypot(dx, dy) || 1;
-    const R = Math.max(radius, len / 2);
-    const mx = (a.x + b.x) / 2;
-    const my = (a.y + b.y) / 2;
-    const h = Math.sqrt(Math.max(0, R * R - len * len / 4));
-    const anti = !swap;
-    const sgn = anti ? -1 : 1;
-    const cx = mx + (-dy / len) * h * sgn;
-    const cy = my + (dx / len) * h * sgn;
-    ctx.arc(cx, cy, R, Math.atan2(a.y - cy, a.x - cx), Math.atan2(b.y - cy, b.x - cx), anti);
+    ctx.arc(seg.cx, seg.cy, seg.radius, seg.a1, seg.a1 + seg.delta, seg.delta < 0);
   }
 
   function iconForNode(node, kind) {
@@ -1499,6 +1538,10 @@
       canvas.parentElement.dataset.zoom = treeView.zoom.toFixed(2);
       canvas.parentElement.dataset.hover = hoverId == null ? '' : String(hoverId);
       canvas.parentElement.dataset.nodes = String(drawState.nodes.length);
+      const segments = drawState.segments ? drawState.segments.list : [];
+      canvas.parentElement.dataset.links = String(segments.length);
+      canvas.parentElement.dataset.arcs = String(segments.filter((s) => !s.straight).length);
+      canvas.parentElement.dataset.preview = preview ? [...preview.path].join(',') : '';
     }
   }
 

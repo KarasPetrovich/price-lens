@@ -192,3 +192,73 @@ test('рекомендации и каталог используют русск
   }
   assert.equal(ruTree.nodes['44017'].nr, 'Точные удары');
 });
+
+test('связи PoB сохранены полностью: все рёбра, орбиты и центры групп для дуг', () => {
+  const nodes = Object.values(ruTree.nodes);
+  let directed = 0;
+  for (const node of nodes) {
+    assert.ok(Array.isArray(node.co), `co узла ${node.i}`);
+    assert.equal(node.co.length, (node.c || []).length, `c/co узла ${node.i}`);
+    assert.ok(Number.isFinite(node.gx) && Number.isFinite(node.gy), `центр группы узла ${node.i}`);
+    directed += (node.c || []).length;
+  }
+  assert.equal(directed, 6474);
+
+  const seen = new Set();
+  let valid = 0;
+  let missing = 0;
+  let withOrbit = 0;
+  let negative = 0;
+  let huge = 0;
+  let sameOrbit = 0;
+  let crossAsc = 0;
+  const degree = new Map();
+  for (const node of nodes) {
+    for (let k = 0; k < (node.c || []).length; k++) {
+      const connId = node.c[k];
+      const other = ruTree.nodes[connId];
+      if (other) {
+        degree.set(node.i, (degree.get(node.i) || 0) + 1);
+        degree.set(connId, (degree.get(connId) || 0) + 1);
+      }
+      const key = node.i < connId ? `${node.i}-${connId}` : `${connId}-${node.i}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!other) { missing++; continue; }
+      valid++;
+      const orbit = Number(node.co[k]) || 0;
+      if (orbit !== 0) {
+        withOrbit++;
+        if (orbit < 0) negative++;
+        if (orbit === 2147483647) huge++;
+      } else if (node.gr != null && node.gr === other.gr && node.orb === other.orb) {
+        sameOrbit++;
+      }
+      if (Boolean(node.a) !== Boolean(other.a)) crossAsc++;
+    }
+  }
+  assert.equal(seen.size, 6474);
+  assert.equal(valid, 6462);
+  assert.equal(missing, 12);
+  assert.equal(withOrbit, 2232);
+  assert.equal(negative, 977);
+  assert.equal(huge, 232);
+  assert.equal(sameOrbit, 1049);
+  assert.equal(crossAsc, 30);
+
+  const isolated = nodes.filter((n) => !(n.f & (16 | 32)) && !degree.get(n.i));
+  assert.equal(isolated.length, 42);
+  assert.ok(isolated.some((n) => n.i === 3663), 'Благословение Каома без связей');
+  assert.ok(isolated.every((n) => !(n.f & (16 | 32))));
+
+  // Контрольные орбиты: положительная, отрицательная и служебная «прямая».
+  const i16 = ruTree.nodes['16'].c.indexOf(41619);
+  assert.ok(i16 >= 0);
+  assert.equal(ruTree.nodes['16'].co[i16], 7);
+  const i74 = ruTree.nodes['74'].c.indexOf(24475);
+  assert.ok(i74 >= 0);
+  assert.equal(ruTree.nodes['74'].co[i74], -9);
+  const i144 = ruTree.nodes['144'].c.indexOf(26598);
+  assert.ok(i144 >= 0);
+  assert.equal(ruTree.nodes['144'].co[i144], 2147483647);
+});
