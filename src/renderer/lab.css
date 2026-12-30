@@ -1387,6 +1387,501 @@
   color: var(--cream);
 }
 
+/* ─────────────────────────── окно умения (как в игре) ─────────────────────────── */
+.lab-skill-hero {
+  display: grid;
+  grid-template-columns: minmax(238px, 286px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  padding: 16px 18px 18px;
+}
+
+.lab-skill-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+
+.lab-skill-picker {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(9, 12, 20, 0.55);
+  overflow: hidden;
+}
+
+.lab-skill-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 246px;
+  overflow-y: auto;
+  padding: 5px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(229, 188, 120, 0.32) transparent;
+}
+
+.lab-skill-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.lab-skill-list::-webkit-scrollbar-thumb {
+  background: rgba(229, 188, 120, 0.24);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.lab-skill-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.lab-skill-row:hover {
+  background: rgba(229, 188, 120, 0.07);
+  border-color: rgba(229, 188, 120, 0.24);
+}
+
+.lab-skill-row.is-active {
+  background: linear-gradient(90deg, rgba(27, 162, 155, 0.2), rgba(27, 162, 155, 0.05));
+  border-color: rgba(67, 196, 186, 0.42);
+  box-shadow: inset 2px 0 0 #2bb8af;
+}
+
+.lab-skill-row img {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.lab-skill-row-ico {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: rgba(162, 178, 214, 0.07);
+  color: var(--faint);
+}
+
+.lab-skill-row-ico svg {
+  width: 15px;
+  height: 15px;
+}
+
+.lab-skill-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.lab-skill-row-main b {
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lab-skill-row.is-active .lab-skill-row-main b {
+  color: #f8eed7;
+}
+
+.lab-skill-row-main em {
+  font-style: normal;
+  font-size: 9px;
+  line-height: 1.25;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lab-skill-row.is-active .lab-skill-row-main em {
+  color: #8fb6b2;
+}
+
+.lab-skill-count {
+  padding: 5px 9px 6px;
+  border-top: 1px solid var(--line);
+  background: rgba(9, 12, 20, 0.45);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--faint);
+  text-align: right;
+}
+
+.lab-skill-empty {
+  padding: 16px 10px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: center;
+}
+
+.lab-skill-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lab-skill-stage-note {
+  margin: 0;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--faint);
+  text-align: center;
+}
+
+/* Игровая подсказка камня (оформление poe2db: тёмная панель, тиловая строка заголовка, синие статы). */
+.gem-tip {
+  --gem-color: #1ba29b;
+  --gem-magic: #8888ff;
+  --gem-desc: #baad85;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  font-family: var(--surface);
+  color: #f2e5c9;
+  filter: drop-shadow(0 20px 30px rgba(0, 0, 0, 0.45));
+}
+
+.gem-tip-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: 620px;
+  border: 1px solid #383329;
+  border-radius: 6px;
+  /* В игре подсказки предметов набраны шрифтом Fontin; ближайший доступный офлайн-аналог — Georgia. */
+  font-family: Georgia, "Times New Roman", serif;
+  background:
+    linear-gradient(180deg, rgba(8, 10, 10, 0.9) 0%, rgba(5, 6, 7, 0.92) 48%, rgba(4, 5, 6, 0.96) 100%),
+    url("../../assets/skill-ui/banner.webp") right -30px top -70px / 132% auto no-repeat,
+    #050607;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.85), inset 0 0 0 2px rgba(255, 226, 170, 0.045), 0 0 0 1px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.gem-tip-head {
+  position: relative;
+  flex: 0 0 auto;
+  min-height: 74px;
+  display: flex;
+  align-items: center;
+  padding: 6px 22px 8px 82px;
+  background: url("../../assets/skill-ui/gemhovertitle.webp") left top / 100% 100% no-repeat;
+}
+
+.gem-tip-icon {
+  position: absolute;
+  left: 20px;
+  top: 13px;
+  width: 46px;
+  height: 46px;
+  border-radius: 5px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(229, 188, 120, 0.3), 0 0 0 2px rgba(0, 0, 0, 0.85), 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.gem-tip-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gem-tip-name {
+  font-family: var(--display);
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  color: #25b3ab;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.9), 0 0 16px rgba(27, 162, 155, 0.28);
+  overflow-wrap: anywhere;
+}
+
+.gem-tip-type {
+  font-family: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.035em;
+  color: #6e9a97;
+  text-shadow: 0 1px 1px #000;
+}
+
+.gem-tip-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 22px 16px;
+  text-align: center;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(229, 188, 120, 0.32) transparent;
+}
+
+.gem-tip-content::-webkit-scrollbar {
+  width: 8px;
+}
+
+.gem-tip-content::-webkit-scrollbar-thumb {
+  background: rgba(229, 188, 120, 0.24);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.gem-tip-props {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 8px 0;
+  text-align: left;
+}
+
+.gem-tip-tags {
+  margin-bottom: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  color: #7f7f7f;
+}
+
+.gem-tip-prop {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #6e9a97;
+}
+
+.gem-tip-default {
+  color: #f3f0e6;
+}
+
+.gem-tip-req {
+  position: relative;
+  margin-top: 5px;
+  padding-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #7f7f7f;
+}
+
+.gem-tip-req::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 34%;
+  height: 1px;
+  background: rgba(117, 163, 152, 0.42);
+}
+
+.gem-tip-sep {
+  flex-shrink: 0;
+  height: 10px;
+  margin: 4px 0 2px;
+  background: url("../../assets/skill-ui/separator-gem.webp") center / 100% 100% no-repeat;
+  opacity: 0.82;
+}
+
+.gem-tip-desc {
+  margin: 4px 6px 8px;
+  font-size: 12.5px;
+  font-style: italic;
+  line-height: 1.55;
+  color: var(--gem-desc);
+  text-shadow: 1px 1px 2px #000, -1px -1px 2px rgba(0, 0, 0, 0.7);
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+
+.gem-tip-block {
+  margin-top: 4px;
+}
+
+.gem-tip-block + .gem-tip-block {
+  margin-top: 8px;
+}
+
+.gem-tip-block-head {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  height: 26px;
+  margin: 4px 0 5px;
+  background: linear-gradient(90deg, rgba(30, 41, 41, 0), #1e2929 22%, #1e2929 78%, rgba(30, 41, 41, 0)) bottom / 100% 2px no-repeat;
+}
+
+.gem-tip-block-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 34px;
+  border: 1px solid rgba(38, 58, 58, 0.9);
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: url("../../assets/skill-ui/hybrid-title.webp") center / 100% 100% no-repeat;
+  color: #8fb6b2;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 1px #000;
+}
+
+.gem-tip-mods {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.gem-tip-mod {
+  padding: 2px 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #9393ff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.9);
+}
+
+.gem-tip-mods > .gem-tip-mod:nth-child(even) {
+  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
+}
+
+.gem-val {
+  color: #ffffff;
+  font-weight: 700;
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.12);
+}
+
+.gem-tip-quality {
+  margin-top: 6px;
+}
+
+.gem-tip-quality-title {
+  margin: 2px 0 3px;
+  font-size: 11.5px;
+  color: #f1ede2;
+  letter-spacing: 0.01em;
+}
+
+.gem-tip-note {
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-style: italic;
+  line-height: 1.5;
+  color: #8d897d;
+  white-space: pre-line;
+}
+
+.gem-tip-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(9, 12, 20, 0.55);
+  text-align: center;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.gem-tip-empty b {
+  color: var(--cream);
+}
+
+/* Компактная подсказка поддержки внутри карточки связки. */
+.gem-tip.is-compact .gem-tip-body {
+  max-height: 340px;
+}
+
+.gem-tip.is-compact .gem-tip-head {
+  min-height: 56px;
+  padding: 4px 14px 6px 58px;
+}
+
+.gem-tip.is-compact .gem-tip-icon {
+  left: 12px;
+  top: 9px;
+  width: 36px;
+  height: 36px;
+}
+
+.gem-tip.is-compact .gem-tip-name {
+  font-size: 19px;
+}
+
+.gem-tip.is-compact .gem-tip-type {
+  font-size: 10.5px;
+}
+
+.gem-tip.is-compact .gem-tip-content {
+  padding: 4px 14px 12px;
+}
+
+.gem-tip.is-compact .gem-tip-desc,
+.gem-tip.is-compact .gem-tip-mod {
+  font-size: 11.5px;
+}
+
+.gem-tip.is-compact .gem-tip-prop,
+.gem-tip.is-compact .gem-tip-tags {
+  font-size: 11px;
+}
+
+.lab-support-desc {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  font-style: italic;
+  line-height: 1.45;
+  color: #b3aa93;
+}
+
+.lab-support-game {
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.lab-support-game > summary {
+  cursor: pointer;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--gold);
+  opacity: 0.88;
+}
+
+.lab-support-game > summary:hover {
+  color: var(--gold-bright);
+}
+
+.lab-support-game[open] > summary {
+  margin-bottom: 8px;
+}
+
 @media (max-width: 1120px) {
   .lab-grid {
     grid-template-columns: 1fr;
@@ -1399,6 +1894,15 @@
   .lab-metrics-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .lab-skill-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-skill-controls {
+    max-width: 660px;
+  }
+  .lab-skill-list {
+    max-height: 196px;
+  }
 }
 
 @media (max-width: 860px) {
@@ -1409,5 +1913,22 @@
   }
   .lab-metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lab-skill-hero {
+    padding: 14px 13px 15px;
+  }
+  .gem-tip-head {
+    min-height: 66px;
+    padding-left: 72px;
+  }
+  .gem-tip-icon {
+    left: 16px;
+    top: 11px;
+  }
+  .gem-tip-content {
+    padding: 4px 14px 14px;
+  }
+  .gem-tip-name {
+    font-size: 22px;
   }
 }

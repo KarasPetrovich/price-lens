@@ -18,6 +18,8 @@
   let lastDelta = null;
 
   let skillFilter = '';
+  let skillScrollPending = true;
+  const skillHayCache = new Map();
   let supportQuery = '';
   let pickerOpen = false;
   let treeQuery = '';
@@ -53,7 +55,28 @@
     'Disciple of Varashta': 'Ученица Вараштры', Assassin: 'Убийца', Infiltrator: 'Лазутчик', 'Martial Artist': 'Мастер боевых искусств',
     Invoker: 'Призыватель', 'Acolyte of Chayula': 'Послушник Чайулы',
   };
-  const KIND_LABEL = { spell: 'Заклинание', attack: 'Атака', minion: 'Призыв', other: 'Вспомогательный' };
+  const KIND_LABEL = { spell: 'Чары', attack: 'Атака', minion: 'Приспешник', other: 'Умение' };
+  // Внутренние теги PoB2 → русские подписи (для причин несовместимости поддержек).
+  const TAG_RU = {
+    spell: 'чары', attack: 'атака', melee: 'ближний бой', projectile: 'снаряд', area: 'область', duration: 'длится',
+    fire: 'огонь', cold: 'холод', lightning: 'молния', chaos: 'хаос', physical: 'физический', elemental: 'стихийный',
+    minion: 'приспешник', minions: 'приспешники', totem: 'тотем', totems: 'тотемы', trap: 'ловушка', mine: 'мина',
+    curse: 'проклятие', warcry: 'боевой клич', channelling: 'непрерывное', channel: 'непрерывное', persistent: 'постоянное',
+    aura: 'аура', banner: 'знамя', herald: 'вестник', trigger: 'активатор', travel: 'смещение', shapeshift: 'превращение',
+    link: 'связь', meta: 'мета-камень', stance: 'стойка', strike: 'удар', slam: 'мощный удар', bow: 'лук', crossbow: 'самострел',
+    spear: 'копьё', quarterstaff: 'посох', shield: 'щит', dagger: 'кинжал', wand: 'жезл', sceptre: 'скипетр',
+    damageovertime: 'урон со временем', dot: 'урон со временем', duration_skill: 'длится', grants_active_skill: 'умение',
+    hit: 'попадание', buff: 'усиление', triggered: 'вызывается срабатыванием', usedbyproxy: 'вызывается другим умением',
+    createsminion: 'призывает приспешников', summonstotem: 'призывает тотем', crossbowskill: 'умение самострела',
+    crossbowammoskill: 'умение самострела с боеприпасами', appliescurse: 'накладывает проклятие', mark: 'метка',
+    generatescharges: 'создаёт заряды', projectilespeed: 'скорость снарядов', projectilenumber: 'количество снарядов',
+    commandableminion: 'управляемый приспешник', usedbytotem: 'используется тотемом', chains: 'цепное умение',
+    chain: 'цепное умение', cooldown: 'перезарядка', instant: 'мгновенное умение', hasusagecondition: 'условие применения',
+    cannothavecooldown: 'без перезарядки', cannothaveusagecondition: 'без условия применения', generatesremnants: 'создаёт обломки',
+    createsgroundeffect: 'эффект местности', createsfissure: 'трещина', icecrystal: 'ледяной кристалл', grenade: 'граната',
+    hazard: 'опасная зона', offering: 'подношение', companion: 'спутник', wall: 'стена', storm: 'буря', degenonlyspelldamage: 'только урон чар со временем',
+    singlelevelskill: 'умение одного уровня', skillgrantedbysupport: 'умение от поддержки', not: 'исключение',
+  };
   const SLOT_LABEL = { weapon: 'Оружие', offhand: 'Левая рука', helmet: 'Шлем', body: 'Нагрудник', gloves: 'Перчатки', boots: 'Обувь', amulet: 'Амулет', ring1: 'Кольцо 1', ring2: 'Кольцо 2', belt: 'Пояс' };
   const DAMAGE_LABEL = { physical: 'физический', fire: 'огонь', cold: 'холод', lightning: 'молния', chaos: 'хаос' };
   const SEVERITY_LABEL = { critical: 'Критично', warning: 'Важно', info: 'Рекомендация' };
@@ -122,6 +145,8 @@
       tree = tr;
       catalog = lab.catalog || (await api.getLab().then((p) => p.catalog));
       if (!catalog && payload.catalog) catalog = payload.catalog;
+      skillHayCache.clear();
+      skillScrollPending = true;
       loaded = true;
       prevMetrics = null;
       lastDelta = null;
@@ -146,7 +171,7 @@
       showToast(envelope.message || 'Не удалось пересчитать билд', 'error');
       return;
     }
-    if (envelope.catalog) catalog = envelope.catalog;
+    if (envelope.catalog) { catalog = envelope.catalog; skillHayCache.clear(); }
     const prev = payload?.result?.metrics || null;
     payload = { ...(payload || {}), ...envelope };
     if (prev) lastDelta = diffMetrics(prev, payload.result.metrics);
@@ -254,36 +279,196 @@
     );
   }
 
-  function skillOptionHtml(query, currentId) {
-    const q = String(query || '').trim().toLowerCase();
-    const filtered = catalog.skills.filter((s) => !q || s.name.toLowerCase().includes(q) || (KIND_LABEL[s.kind] || '').toLowerCase().includes(q));
-    const list = filtered.slice(0, 150);
-    // Текущий навык всегда должен быть в списке, иначе select покажет чужой первый пункт.
-    const current = catalog.skills.find((s) => s.id === currentId);
-    if (current && !list.some((s) => s.id === currentId)) list.unshift(current);
-    if (!list.length && current) list.push(current);
-    return list.map((s) => `<option value="${esc(s.id)}"${s.id === currentId ? ' selected' : ''}>${esc(s.name)} · ${KIND_LABEL[s.kind] || s.kind}</option>`).join('');
+  // ─────────────────────────── игровая карточка умения ───────────────────────────
+  function normRu(value) {
+    return String(value ?? '').toLowerCase().replace(/ё/g, 'е');
+  }
+  function gemIconSrc(ru) {
+    return ru && ru.icon ? `../../${ru.icon}` : '';
+  }
+  function tagRu(tag) {
+    const key = String(tag || '').toLowerCase();
+    if (!key || key === 'and' || key === 'or' || key === 'not') return '';
+    return TAG_RU[key] || '';
+  }
+  function tagListRu(list, max = 3) {
+    return (list || []).map(tagRu).filter(Boolean).slice(0, max).join(', ');
+  }
+  /** Подставляет значения из line.v вместо маркеров \u0001N\u0002 в текст строки стата. */
+  function richText(template, values) {
+    return esc(template).replace(/\u0001(\d+)\u0002/g, (m, index) => {
+      const value = Array.isArray(values) ? values[Number(index)] : null;
+      return value == null ? '' : `<span class="gem-val">${esc(value)}</span>`;
+    });
+  }
+
+  /** Игровая подсказка камня (как окно умения в Path of Exile 2). */
+  function renderGemTooltip(ru, opts = {}) {
+    if (!ru) return '';
+    const tags = (ru.tags || []).length
+      ? `<div class="gem-tip-tags">${ru.tags.map((t) => `<span>${esc(t)}</span>`).join(', ')}</div>`
+      : '';
+    const props = (ru.props || []).map((p) => `<div class="gem-tip-prop">${esc(p.l)}: <span class="gem-tip-default">${esc(p.v)}</span></div>`).join('');
+    const reqs = (ru.reqs || []).map((p) => `<div class="gem-tip-req">${esc(p.l)}: <span class="gem-tip-default">${esc(p.v)}</span></div>`).join('');
+    const qualityTitle = ru.qualityTitle || 'Дополнительные эффекты от качества:';
+    const blocks = (ru.blocks || []).map((b) => {
+      const lines = (b.lines || []).map((line) => `<div class="gem-tip-mod">${richText(line.t, line.v)}</div>`).join('');
+      const quality = (b.quality || []).length
+        ? `<div class="gem-tip-quality"><div class="gem-tip-quality-title">${esc(qualityTitle)}</div>${b.quality.map((line) => `<div class="gem-tip-mod is-quality">${richText(line.t, line.v)}</div>`).join('')}</div>`
+        : '';
+      if (!lines && !quality) return '';
+      const title = b.title ? `<div class="gem-tip-block-head"><span class="gem-tip-block-title">${esc(b.title)}</span></div>` : '';
+      return `<section class="gem-tip-block">${title}${lines ? `<div class="gem-tip-mods">${lines}</div>` : ''}${quality}</section>`;
+    }).join('');
+    const hasProps = Boolean(tags || props || reqs);
+    const icon = gemIconSrc(ru);
+    return (
+      `<article class="gem-tip${opts.compact ? ' is-compact' : ''}" aria-label="Игровое описание умения">` +
+      `<div class="gem-tip-body">` +
+      `<header class="gem-tip-head">` +
+      (icon ? `<img class="gem-tip-icon" src="${esc(icon)}" alt="" width="46" height="46" decoding="async" />` : '') +
+      `<div class="gem-tip-title"><div class="gem-tip-name">${esc(ru.name)}</div><div class="gem-tip-type">${esc(ru.type || '')}</div></div>` +
+      `</header>` +
+      `<div class="gem-tip-content">` +
+      (hasProps ? `<div class="gem-tip-props">${tags}${props}${reqs}</div>` : '') +
+      `<div class="gem-tip-sep" aria-hidden="true"></div>` +
+      (ru.desc ? `<p class="gem-tip-desc">${esc(ru.desc)}</p>` : '') +
+      blocks +
+      (ru.note ? `<div class="gem-tip-sep" aria-hidden="true"></div><div class="gem-tip-note">${esc(ru.note)}</div>` : '') +
+      `</div></div></article>`
+    );
+  }
+
+  // ─────────────────────────── выбор навыка ───────────────────────────
+  function skillHaystack(s) {
+    if (!skillHayCache.has(s.id)) {
+      const ru = s.ru || {};
+      const text = normRu([
+        s.nameRu, s.name, s.typeRu, s.tagString,
+        ru.desc, ru.type,
+        ...(ru.tags || []),
+        ...(ru.props || []).map((p) => `${p.l} ${p.v}`),
+      ].filter(Boolean).join(' '));
+      skillHayCache.set(s.id, text);
+    }
+    return skillHayCache.get(s.id);
+  }
+  function skillRank(s, q) {
+    const ruName = normRu(s.nameRu);
+    const enName = normRu(s.name);
+    if (ruName === q || enName === q) return 0;
+    if (ruName.startsWith(q) || enName.startsWith(q)) return 1;
+    if (ruName.includes(q) || enName.includes(q)) return 2;
+    if (normRu(s.tagString).includes(q) || normRu(s.typeRu).includes(q)) return 3;
+    return 4;
+  }
+  function filterSkills(query) {
+    if (!catalog) return [];
+    const q = normRu(query).trim();
+    if (!q) return catalog.skills;
+    const words = q.split(/\s+/).filter(Boolean);
+    const out = catalog.skills.filter((s) => {
+      const hay = skillHaystack(s);
+      return words.every((w) => hay.includes(w));
+    });
+    out.sort((a, b) => skillRank(a, q) - skillRank(b, q));
+    return out;
+  }
+  function skillRowHtml(s, currentId) {
+    const icon = gemIconSrc(s.ru);
+    const sub = [s.typeRu || KIND_LABEL[s.kind] || '', (s.tagsRu || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ');
+    const active = s.id === currentId;
+    return (
+      `<button class="lab-skill-row${active ? ' is-active' : ''}" type="button" role="option" aria-selected="${active ? 'true' : 'false'}" data-action="pick-skill" data-skill="${esc(s.id)}" title="${esc(s.name)}">` +
+      (icon ? `<img src="${esc(icon)}" alt="" width="30" height="30" loading="lazy" decoding="async" />` : `<span class="lab-skill-row-ico">${ICON.gem}</span>`) +
+      `<span class="lab-skill-row-main"><b>${esc(s.nameRu)}</b><em>${esc(sub)}</em></span>` +
+      `</button>`
+    );
+  }
+  function skillCountText(found) {
+    return skillFilter.trim() ? `Найдено: ${found} из ${catalog.skills.length}` : `Все умения: ${catalog.skills.length}`;
+  }
+  function skillListHtml() {
+    const filtered = filterSkills(skillFilter);
+    return {
+      filtered,
+      html: filtered.length
+        ? filtered.map((s) => skillRowHtml(s, payload.state.primarySkillId)).join('')
+        : `<div class="lab-skill-empty">Ничего не найдено. Попробуйте «огненный шар», «холод», «призыв» или английское название.</div>`,
+    };
+  }
+  function scrollSkillListToActive() {
+    const list = document.getElementById('lab-skill-list');
+    const active = list && list.querySelector('.lab-skill-row.is-active');
+    if (!list || !active) return;
+    const top = active.offsetTop;
+    if (top < list.scrollTop || top + active.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = Math.max(0, top - Math.floor(list.clientHeight / 2) + Math.floor(active.offsetHeight / 2));
+    }
+  }
+  function updateSkillListDom() {
+    const list = document.getElementById('lab-skill-list');
+    if (!list || !payload) return;
+    const { filtered, html } = skillListHtml();
+    list.innerHTML = html;
+    const count = document.getElementById('lab-skill-count');
+    if (count) count.textContent = skillCountText(filtered.length);
+    list.scrollTop = 0;
+    if (!skillFilter.trim()) scrollSkillListToActive();
+  }
+  function pickSkill(id) {
+    if (!id || !payload || !catalog) return;
+    const next = catalog.skills.find((s) => s.id === id);
+    if (!next) return;
+    const curInfo = payload.result.skill;
+    const patchObj = { primarySkillId: id };
+    if (!curInfo || curInfo.id !== next.id) {
+      patchObj.gemLevel = Math.min(payload.state.gemLevel, next.maxLevel);
+      const prevTags = new Set(payload.result.skill?.tags || []);
+      const nextTags = new Set(next.tags || []);
+      patchObj.supports = (payload.state.supports || []).filter((sid) => {
+        const s = catalog.supports.find((x) => x.id === sid);
+        if (!s) return false;
+        const okPrev = ((s.excludeTypes || []).every((x) => !prevTags.has(x))) && (!(s.reqTypes || []).length || s.reqTypes.some((x) => prevTags.has(x)));
+        const okNext = ((s.excludeTypes || []).every((x) => !nextTags.has(x))) && (!(s.reqTypes || []).length || s.reqTypes.some((x) => nextTags.has(x)));
+        return !okPrev || okNext;
+      });
+    }
+    skillScrollPending = true;
+    patch(patchObj);
   }
 
   function renderSkill() {
     const st = payload.state;
     const res = payload.result;
     const skillInfo = res.skill;
-    const options = [skillOptionHtml(skillFilter, st.primarySkillId)];
+    const catSkill = skillInfo ? catalog.skills.find((s) => s.id === skillInfo.id) : null;
+    const ru = catSkill?.ru || null;
+    const { filtered, html: listHtml } = skillListHtml();
     const reqParts = [];
     if (skillInfo?.req?.str) reqParts.push(`${skillInfo.req.str} силы`);
     if (skillInfo?.req?.dex) reqParts.push(`${skillInfo.req.dex} ловкости`);
     if (skillInfo?.req?.int) reqParts.push(`${skillInfo.req.int} интеллекта`);
     return (
-      `<section class="lab-card lab-section">` +
-      `<div class="lab-card-head"><div><div class="lab-micro">ОСНОВНОЙ НАВЫК</div><h3>Камень и его уровень</h3></div><div class="lab-icon-badge">${ICON.gem}</div></div>` +
-      `<label class="lab-field"><span>Поиск навыка</span><input class="lab-input" id="lab-skill-search" type="search" placeholder="Например, Ice Nova или Fireball" value="${esc(skillFilter)}" autocomplete="off" /></label>` +
-      `<label class="lab-field"><span>Навык</span><select class="lab-select" id="lab-skill">${options.join('')}</select></label>` +
-      (skillInfo ? `<div class="lab-skill-meta"><span class="lab-tag">${KIND_LABEL[skillInfo.kind] || skillInfo.kind}</span>${(skillInfo.tags || []).filter((t) => !['intelligence', 'dexterity', 'strength', 'grants_active_skill'].includes(t)).slice(0, 7).map((t) => `<span class="lab-tag lab-tag-muted">${esc(t)}</span>`).join('')}</div>` : '') +
-      `<div class="lab-form-row"><label class="lab-field"><span>Уровень камня: <b id="lab-gem-level-view">${st.gemLevel}</b>${skillInfo ? ` / ${skillInfo.naturalMaxLevel}` : ''}</span><input class="lab-range" id="lab-gem-level" type="range" min="1" max="${skillInfo ? skillInfo.maxLevel : 20}" value="${st.gemLevel}" /></label>` +
-      `<label class="lab-field"><span>Качество: <b id="lab-gem-quality-view">${st.gemQuality}%</b></span><input class="lab-range" id="lab-gem-quality" type="range" min="0" max="20" value="${st.gemQuality}" /></label></div>` +
-      (skillInfo ? `<div class="lab-kv"><div><span>Требует уровень</span><b class="${skillInfo.levelOk ? '' : 'is-bad'}">${skillInfo.requiredLevel ?? '—'}</b></div><div><span>Доступно на ур. ${st.level}</span><b>${skillInfo.maxLevelForCharacter}</b></div><div><span>Стоимость маны</span><b>${skillInfo.manaCost != null ? `${fmtNum(skillInfo.manaCost)}${skillInfo.manaCostIsPerMinute ? '/мин' : ''}` : '—'}</b></div><div><span>Атрибуты (оценка)</span><b class="${reqParts.length ? '' : 'is-muted'}">${reqParts.length ? esc(reqParts.join(', ')) : '—'}</b></div></div>` : '') +
-      (skillInfo && !skillInfo.levelOk ? `<div class="lab-inline-warn">${ICON.warn}<span>Камень ${skillInfo.level} ур. требует уровень героя ${skillInfo.requiredLevel}</span></div>` : '') +
+      `<section class="lab-card lab-section lab-skill-hero">` +
+      `<div class="lab-skill-controls">` +
+        `<div class="lab-card-head"><div><div class="lab-micro">ОСНОВНОЙ НАВЫК</div><h3>Камень и его уровень</h3></div><div class="lab-icon-badge">${ICON.gem}</div></div>` +
+        `<label class="lab-field"><span>Поиск умения</span><input class="lab-input" id="lab-skill-search" type="search" placeholder="Например, «Огненный шар» или Fireball" value="${esc(skillFilter)}" autocomplete="off" /></label>` +
+        `<div class="lab-skill-picker">` +
+          `<div class="lab-skill-list" id="lab-skill-list" role="listbox" aria-label="Умения Path of Exile 2">${listHtml}</div>` +
+          `<div class="lab-skill-count" id="lab-skill-count">${esc(skillCountText(filtered.length))}</div>` +
+        `</div>` +
+        `<div class="lab-form-row"><label class="lab-field"><span>Уровень камня: <b id="lab-gem-level-view">${st.gemLevel}</b>${skillInfo ? ` / ${skillInfo.naturalMaxLevel}` : ''}</span><input class="lab-range" id="lab-gem-level" type="range" min="1" max="${skillInfo ? skillInfo.maxLevel : 20}" value="${st.gemLevel}" /></label>` +
+        `<label class="lab-field"><span>Качество: <b id="lab-gem-quality-view">${st.gemQuality}%</b></span><input class="lab-range" id="lab-gem-quality" type="range" min="0" max="20" value="${st.gemQuality}" /></label></div>` +
+        (skillInfo ? `<div class="lab-kv"><div><span>Требует уровень</span><b class="${skillInfo.levelOk ? '' : 'is-bad'}">${skillInfo.requiredLevel ?? '—'}</b></div><div><span>Доступно на ур. ${st.level}</span><b>${skillInfo.maxLevelForCharacter}</b></div><div><span>Стоимость маны</span><b>${skillInfo.manaCost != null ? `${fmtNum(skillInfo.manaCost)}${skillInfo.manaCostIsPerMinute ? '/мин' : ''}` : '—'}</b></div><div><span>Атрибуты (оценка)</span><b class="${reqParts.length ? '' : 'is-muted'}">${reqParts.length ? esc(reqParts.join(', ')) : '—'}</b></div></div>` : '') +
+        (skillInfo && !skillInfo.levelOk ? `<div class="lab-inline-warn">${ICON.warn}<span>Камень ${skillInfo.level} ур. требует уровень героя ${skillInfo.requiredLevel}</span></div>` : '') +
+      `</div>` +
+      `<div class="lab-skill-stage">` +
+        (ru
+          ? renderGemTooltip(ru)
+          : `<div class="gem-tip gem-tip-empty"><b>${esc(skillInfo?.name || 'Умение')}</b><span>Нет русской игровой карточки для этого умения.</span></div>`) +
+        `<p class="lab-skill-stage-note">Подсказка камня как в игре · официальная русская локализация Path of Exile 2 (poe2db.tw/ru) · значения показаны диапазоном для уровней камня</p>` +
+      `</div>` +
       `</section>`
     );
   }
@@ -293,28 +478,34 @@
     const res = payload.result;
     const catSupports = new Map(catalog.supports.map((s) => [s.id, s]));
     const chosen = res.supports || [];
-    const q = supportQuery.trim().toLowerCase();
+    const q = normRu(supportQuery).trim();
     let picker = '';
     if (pickerOpen && st.supports.length < 5) {
       const used = new Set(st.supports);
       const skillTags = new Set(res.skill?.tags || []);
+      const words = q.split(/\s+/).filter(Boolean);
       const rows = [];
       for (const s of catalog.supports) {
         if (used.has(s.id)) continue;
-        if (q && !s.name.toLowerCase().includes(q) && !(s.description || '').toLowerCase().includes(q)) continue;
+        const nameRu = s.nameRu || s.name;
+        const descRu = s.ru?.desc || s.description || '';
+        if (words.length) {
+          const hay = normRu([nameRu, s.name, descRu, s.description].filter(Boolean).join(' '));
+          if (!words.every((w) => hay.includes(w))) continue;
+        }
         let compat = true;
         let reason = '';
-        if ((s.excludeTypes || []).some((t) => skillTags.has(t))) { compat = false; reason = 'исключающий тег'; }
-        else if ((s.reqTypes || []).length && !s.reqTypes.some((t) => skillTags.has(t))) { compat = false; reason = `нужен тег: ${s.reqTypes.slice(0, 3).join(', ')}`; }
-        rows.push({ s, compat, reason });
-        if (rows.length >= 60) break;
+        if ((s.excludeTypes || []).some((t) => skillTags.has(t))) { compat = false; reason = `исключение: ${tagListRu(s.excludeTypes) || 'не подходит этому типу умений'}`; }
+        else if ((s.reqTypes || []).length && !s.reqTypes.some((t) => skillTags.has(t))) { compat = false; reason = `нужен тег: ${tagListRu(s.reqTypes) || 'другой тип умения'}`; }
+        rows.push({ s, nameRu, descRu, compat, reason });
+        if (rows.length >= 80) break;
       }
       picker = (
         `<div class="lab-picker">` +
         `<input class="lab-input" id="lab-support-search" type="search" placeholder="Поиск поддержки по названию или описанию…" value="${esc(supportQuery)}" autocomplete="off" />` +
         `<div class="lab-picker-list">` +
         (rows.length
-          ? rows.map(({ s, compat, reason }) => `<button class="lab-picker-row${compat ? '' : ' is-disabled'}" type="button" data-action="add-support" data-support="${esc(s.id)}"${compat ? '' : ' disabled'}><span class="lab-picker-name">${esc(s.name)}${s.tier ? `<i>ур. ${s.tier}</i>` : ''}</span><span class="lab-picker-desc">${esc(compat ? (s.description || '').slice(0, 120) : 'Не подходит: ' + reason)}</span></button>`).join('')
+          ? rows.map(({ s, nameRu, descRu, compat, reason }) => `<button class="lab-picker-row${compat ? '' : ' is-disabled'}" type="button" data-action="add-support" data-support="${esc(s.id)}"${compat ? '' : ' disabled'} title="${esc(s.name)}"><span class="lab-picker-name">${esc(nameRu)}${s.tier ? `<i>ранг ${s.tier}</i>` : ''}</span><span class="lab-picker-desc">${esc(compat ? descRu.slice(0, 150) : 'Не подходит: ' + reason)}</span></button>`).join('')
           : `<div class="lab-picker-empty">${q ? 'Ничего не найдено' : 'Все поддержки уже выбраны'}</div>`) +
         `</div></div>`
       );
@@ -327,13 +518,16 @@
       (chosen.length
         ? `<div class="lab-support-list">` + chosen.map((s) => {
             const raw = catSupports.get(s.id) || {};
+            const ru = raw.ru || null;
             return (
               `<div class="lab-support${s.compatible ? '' : ' is-bad'}">` +
               `<div class="lab-support-head"><b>${esc(s.name)}</b><button class="lab-x" type="button" data-action="remove-support" data-support="${esc(s.id)}" aria-label="Убрать поддержку">×</button></div>` +
+              (s.description ? `<p class="lab-support-desc">${esc(s.description)}</p>` : '') +
               (s.compatible
                 ? (s.applied.length ? `<div class="lab-support-effects">${s.applied.slice(0, 4).map((e) => `<span>${esc(e)}</span>`).join('')}</div>` : `<div class="lab-support-note">Эффект не учтён в упрощённой модели DPS (условие или особый тип урона).</div>`)
-                : `<div class="lab-support-note is-bad">Не подходит навыку: ${esc(s.reason)}</div>`) +
+                : `<div class="lab-support-note is-bad">Не подходит умению: ${esc(s.reason)}</div>`) +
               (s.ignored.length && s.compatible ? `<details class="lab-support-more"><summary>Прочие статы: ${s.ignored.length}</summary><div>${s.ignored.slice(0, 10).map((x) => `<code>${esc(x)}</code>`).join('')}</div></details>` : '') +
+              (ru ? `<details class="lab-support-game"><summary>Описание камня как в игре</summary>${renderGemTooltip(ru, { compact: true })}</details>` : '') +
               `</div>`
             );
           }).join('') + `</div>`
@@ -377,8 +571,8 @@
     const dps = res.dps;
     const dpsValue = m.dps != null ? fmtCompact(m.dps) : '—';
     const dpsSub = m.dps != null
-      ? `${fmtInt(m.dps)} DPS · ${dps.kind === 'spell' ? 'заклинание' : 'атака'} · ${fmtNum(dps.rate)}/с${dps.kind === 'attack' ? ` · попадание ${fmtNum(dps.hitChance)}%` : ''}`
-      : esc(dps.reason || 'Выберите навык с прямым уроном');
+      ? `${fmtInt(m.dps)} DPS · ${dps.kind === 'spell' ? 'чары' : 'атака'} · ${fmtNum(dps.rate)}/с${dps.kind === 'attack' ? ` · попадание ${fmtNum(dps.hitChance)}%` : ''}`
+      : esc(dps.reason || 'Выберите умение с прямым уроном');
     const regen = `Реген: ${fmtNum(res.breakdown.lifeRegen)} жизн./с · ${fmtNum(res.breakdown.manaRegen)} маны/с`;
     return (
       `<section class="lab-metrics-grid">` +
@@ -389,7 +583,7 @@
       metricCard('Броня', fmtInt(m.armour), deltaText('armour'), 'armour', 0) +
       metricCard('Уклонение', fmtInt(m.evasion), deltaText('evasion'), 'evasion', 0, 'is-warm') +
       metricCard('Мана', fmtInt(m.mana), deltaText('mana'), 'mana') +
-      metricCard('Spirit', fmtInt(m.spirit), deltaText('spirit'), 'spirit') +
+      metricCard('Дух', fmtInt(m.spirit), deltaText('spirit'), 'spirit') +
       metricCard('Сила / Ловкость / Интеллект', `${fmtInt(m.str)} / ${fmtInt(m.dex)} / ${fmtInt(m.int)}`, `Точность ${fmtInt(m.accuracy)}${m.hitChance != null && m.hitChance < 100 ? ` · попадание ${fmtNum(m.hitChance)}%` : ''}`) +
       metricCard('Критический удар', `${fmtNum(m.critChance)}%`, `Множитель ×${fmtNum(m.critMultiplier)} · реген ${fmtNum(res.breakdown.lifeRegen)}/с`, 'critChance', 1) +
       `</section>`
@@ -605,10 +799,11 @@
     root.innerHTML =
       `<div class="lab-layout">` +
       renderToolbar() +
+      renderSkill() +
       `<div class="lab-grid">` +
-      `<aside class="lab-col lab-col-left">${renderCharacter()}${renderSkill()}${renderSupports()}${renderGear()}</aside>` +
+      `<aside class="lab-col lab-col-left">${renderCharacter()}${renderSupports()}${renderGear()}</aside>` +
       `<div class="lab-col lab-col-main">${renderMetrics()}${renderResists()}${renderTreePanel()}${renderRecommendations()}${renderWarnings()}${stagePlan()}${renderUnhandled()}` +
-      `<p class="lab-footnote">Упрощённая прозрачная модель: жизнь и мана по формулам PoB 2, защиты и урон — из распознанных статов дерева и предметов; DoT, ailments и условные модификаторы не учитываются. Данные умений, дерева и баз — Path of Building Community (PoE2), ${esc(catalog.constants?.source?.commit ? `коммит ${catalog.constants.source.commit.slice(0, 7)}` : '')}.</p>` +
+      `<p class="lab-footnote">Упрощённая прозрачная модель: жизнь и мана по формулам PoB 2, защиты и урон — из распознанных статов дерева и предметов; DoT, ailments и условные модификаторы не учитываются. Данные умений, дерева и баз — Path of Building Community (PoE2), ${esc(catalog.constants?.source?.commit ? `коммит ${catalog.constants.source.commit.slice(0, 7)}` : '')}. Русские игровые карточки умений — официальная локализация Path of Exile 2 (poe2db.tw/ru), ${esc(catalog.constants?.skillsRu?.generatedAt ? `обновлено ${String(catalog.constants.skillsRu.generatedAt).slice(0, 10)}` : '')}.</p>` +
       `</div></div></div>`;
 
     // CSP запрещает инлайновые style-атрибуты в HTML, поэтому ширины полос задаём через CSSOM.
@@ -621,6 +816,10 @@
       el.style.left = `${Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0))}%`;
     });
     attachCanvas();
+    if (skillScrollPending) {
+      skillScrollPending = false;
+      scrollSkillListToActive();
+    }
     if (treeQuery.trim()) updateTreeSearch();
     if (scrollMain) scrollMain.scrollTop = scrollTop;
     if (activeId) {
@@ -956,6 +1155,7 @@
       case 'tree-zoom-in': treeView.zoom = Math.min(9, treeView.zoom * 1.25); drawTree(); break;
       case 'tree-zoom-out': treeView.zoom = Math.max(0.6, treeView.zoom / 1.25); drawTree(); break;
       case 'toggle-picker': pickerOpen = !pickerOpen; supportQuery = ''; render(); break;
+      case 'pick-skill': pickSkill(el.dataset.skill); break;
       case 'remove-support': patch({ supports: payload.state.supports.filter((id) => id !== el.dataset.support) }); break;
       case 'add-support': {
         const id = el.dataset.support;
@@ -983,9 +1183,8 @@
       const t = event.target;
       if (t.id === 'lab-skill-search') {
         skillFilter = t.value;
-        // Перерисовываем только select навыков, чтобы не терять фокус поиска.
-        const select = document.getElementById('lab-skill');
-        if (select) select.innerHTML = skillOptionHtml(skillFilter, payload.state.primarySkillId);
+        // Перерисовываем только список умений, чтобы не терять фокус поиска.
+        updateSkillListDom();
         return;
       }
       if (t.id === 'lab-support-search') {
@@ -1031,27 +1230,6 @@
         treeAction({ type: 'set-class', className: t.value });
       } else if (t.id === 'lab-asc') {
         treeAction({ type: 'set-ascendancy', ascendancy: t.value });
-      } else if (t.id === 'lab-skill') {
-        const next = catalog.skills.find((s) => s.id === t.value);
-        const patchObj = { primarySkillId: t.value };
-        if (next) {
-          const st = payload.state;
-          const curInfo = payload.result.skill;
-          if (!curInfo || curInfo.id !== next.id) {
-            patchObj.gemLevel = Math.min(payload.state.gemLevel, next.maxLevel);
-            patchObj.supports = (payload.state.supports || []).filter((id) => {
-              const s = catalog.supports.find((x) => x.id === id);
-              if (!s) return false;
-              const prevTags = new Set(payload.result.skill?.tags || []);
-              const nextTags = new Set(next.tags || []);
-              const okPrev = ((s.excludeTypes || []).every((x) => !prevTags.has(x))) && (!(s.reqTypes || []).length || s.reqTypes.some((x) => prevTags.has(x)));
-              const okNext = ((s.excludeTypes || []).every((x) => !nextTags.has(x))) && (!(s.reqTypes || []).length || s.reqTypes.some((x) => nextTags.has(x)));
-              return !okPrev || okNext;
-            });
-          }
-          void st;
-        }
-        patch(patchObj);
       } else if (t.dataset?.attrNode) {
         patch({ attributeChoices: { [t.dataset.attrNode]: t.value } });
       } else if (t.dataset?.multiNode) {

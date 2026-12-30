@@ -971,14 +971,17 @@ function main() {
   function labEnvelope(stateInput, options = {}) {
     const normalized = lab.normalizeState(stateInput);
     const result = lab.compute(normalized, options);
-    return {
+    const envelope = {
       ok: true,
-      catalog: lab.catalog(),
       state: result.state,
       result,
       hasOptimizer: Boolean(optimizer?.state?.snapshot),
       optimizerProfile: optimizer?.state?.profileId || 'auto',
     };
+    // Справочник с русскими игровыми карточками умений (~2 МБ) передаётся только при первой загрузке;
+    // при пересчётах он не нужен и не гоняется по IPC.
+    if (options.catalog) envelope.catalog = lab.catalog();
+    return envelope;
   }
 
   function labCommit(stateInput, options = {}) {
@@ -1250,7 +1253,7 @@ function main() {
     });
     ipcMain.handle('lab:get', () => {
       try {
-        return labEnvelope(labCurrentState(), { recommendations: true });
+        return labEnvelope(labCurrentState(), { recommendations: true, catalog: true });
       } catch (error) {
         return labErrorResult(error);
       }

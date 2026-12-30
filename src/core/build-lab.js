@@ -20,6 +20,7 @@
 
 const treeData = require('./data/game-tree.json');
 const skillsData = require('./data/game-skills.json');
+const skillsRuData = require('./data/game-skills-ru.json');
 const constantsData = require('./data/game-constants.json');
 const basesData = require('./data/craft-bases.json');
 
@@ -54,6 +55,43 @@ const RESIST_LABELS = {
   cold: { label: 'Холод', genitive: 'холода' },
   lightning: { label: 'Молния', genitive: 'молнии' },
   chaos: { label: 'Хаос', genitive: 'хаоса' },
+};
+
+// Внутренние теги PoB2 → русские подписи в сообщениях о несовместимости поддержек.
+const SUPPORT_TAG_LABELS = {
+  spell: 'чары', attack: 'атака', melee: 'ближний бой', projectile: 'снаряд', area: 'область', duration: 'длится',
+  fire: 'огонь', cold: 'холод', lightning: 'молния', chaos: 'хаос', physical: 'физический', elemental: 'стихийный',
+  minion: 'приспешник', minions: 'приспешники', totem: 'тотем', totems: 'тотемы', trap: 'ловушка', mine: 'мина',
+  curse: 'проклятие', warcry: 'боевой клич', channelling: 'непрерывное', channel: 'непрерывное', persistent: 'постоянное',
+  aura: 'аура', banner: 'знамя', herald: 'вестник', trigger: 'активатор', travel: 'смещение', shapeshift: 'превращение',
+  link: 'связь', meta: 'мета-камень', stance: 'стойка', strike: 'удар', slam: 'мощный удар', bow: 'лук', crossbow: 'самострел',
+  spear: 'копьё', quarterstaff: 'посох', shield: 'щит', dagger: 'кинжал', wand: 'жезл', sceptre: 'скипетр',
+  damageovertime: 'урон со временем', dot: 'урон со временем', duration_skill: 'длится', grants_active_skill: 'умение',
+  hit: 'попадание', buff: 'усиление', triggered: 'вызывается срабатыванием', usedbyproxy: 'вызывается другим умением',
+  createsminion: 'призывает приспешников', summonstotem: 'призывает тотем', crossbowskill: 'умение самострела',
+  crossbowammoskill: 'умение самострела с боеприпасами', appliescurse: 'накладывает проклятие', mark: 'метка',
+  generatescharges: 'создаёт заряды', projectilespeed: 'скорость снарядов', projectilenumber: 'количество снарядов',
+  commandableminion: 'управляемый приспешник', usedbytotem: 'используется тотемом', chains: 'цепное умение',
+  chain: 'цепное умение', cooldown: 'перезарядка', instant: 'мгновенное умение', hasusagecondition: 'условие применения',
+  cannothavecooldown: 'без перезарядки', cannothaveusagecondition: 'без условия применения', generatesremnants: 'создаёт обломки',
+  createsgroundeffect: 'эффект местности', createsfissure: 'трещина', icecrystal: 'ледяной кристалл', grenade: 'граната',
+  hazard: 'опасная зона', offering: 'подношение', companion: 'спутник', wall: 'стена', storm: 'буря',
+  singlelevelskill: 'умение одного уровня', skillgrantedbysupport: 'умение от поддержки',
+};
+
+// Подписи областей действия поддержек в строках «применено».
+const SUPPORT_TOKEN_LABELS = {
+  generic: 'общий',
+  spell: 'чары',
+  attack: 'атака',
+  melee: 'ближний бой',
+  projectile: 'снаряд',
+  elemental: 'стихийный',
+  fire: 'огонь',
+  cold: 'холод',
+  lightning: 'молния',
+  chaos: 'хаос',
+  physical: 'физический',
 };
 
 function clamp(value, min, max) {
@@ -399,6 +437,7 @@ class BuildLab {
   constructor(data = {}) {
     this.tree = data.tree || treeData;
     this.skills = data.skills || skillsData;
+    this.skillsRu = data.skillsRu || skillsRuData;
     this.constants = (data.constants || constantsData).character || constantsData.character;
     this.bases = data.bases || basesData;
     this.baseById = new Map(this.bases.map((b) => [b.id, b]));
@@ -419,25 +458,76 @@ class BuildLab {
     this._adjacency = null;
     this._nodeOpsCache = new Map();
     this._supportEffectCache = new Map();
+    this._catalogCache = null;
+  }
+
+  /** Русская игровая карточка умения (или null, если локализации нет). */
+  skillRu(id) {
+    return (this.skillsRu && this.skillsRu.gems && this.skillsRu.gems[id]) || null;
+  }
+
+  /** Русское название умения/поддержки с откатом на английское. */
+  skillRuName(id, fallback) {
+    const ru = this.skillRu(id);
+    return (ru && ru.name) || fallback || '';
   }
 
   // ── Справочник для интерфейса ──
   catalog() {
-    return {
+    if (this._catalogCache) return this._catalogCache;
+    const catalog = {
       classes: this.tree.classes.map((c) => ({ id: c.id, str: c.str, dex: c.dex, int: c.int, ascendancies: c.ascendancies })),
       slots: GEAR_SLOTS.map((id) => ({ id, label: SLOT_LABELS[id] })),
       skills: this.skills.active
-        .filter((s) => s.hasDamage)
-        .map((s) => ({ id: s.id, name: s.name, kind: s.kind, tags: s.tags, tagString: s.tagString, req: s.req, weaponRequirements: s.weaponRequirements || '', tier: s.tier, maxLevel: s.maxLevel, naturalMaxLevel: s.naturalMaxLevel || 20, levelReqs: s.levels.map((row) => (typeof row.r === 'number' ? row.r : null)) }))
-        .sort((a, b) => a.name.localeCompare(b.name)),
+        .map((s) => {
+          const ru = this.skillRu(s.id);
+          return {
+            id: s.id,
+            name: s.name,
+            nameRu: (ru && ru.name) || s.name,
+            kind: s.kind,
+            typeRu: (ru && ru.type) || '',
+            hasDamage: Boolean(s.hasDamage),
+            tags: s.tags,
+            tagsRu: (ru && ru.tags) || [],
+            tagString: s.tagString,
+            req: s.req,
+            weaponRequirements: s.weaponRequirements || '',
+            tier: s.tier,
+            maxLevel: s.maxLevel,
+            naturalMaxLevel: s.naturalMaxLevel || 20,
+            levelReqs: s.levels.map((row) => (typeof row.r === 'number' ? row.r : null)),
+            ru,
+          };
+        })
+        .sort((a, b) => a.nameRu.localeCompare(b.nameRu, 'ru')),
       allSkillCount: this.skills.active.length,
-      supports: this.skills.supports.map((s) => ({ id: s.id, name: s.name, family: s.family, tier: s.tier, tags: s.tags, reqTypes: s.reqTypes, excludeTypes: s.excludeTypes, description: s.description })),
+      supports: this.skills.supports.map((s) => {
+        const ru = this.skillRu(s.id);
+        return {
+          id: s.id,
+          name: s.name,
+          nameRu: (ru && ru.name) || s.name,
+          typeRu: (ru && ru.type) || 'Поддержка',
+          family: s.family,
+          tier: s.tier,
+          tags: s.tags,
+          reqTypes: s.reqTypes,
+          excludeTypes: s.excludeTypes,
+          description: s.description,
+          descriptionRu: (ru && ru.desc) || '',
+          ru,
+        };
+      }),
       nodeCount: Object.keys(this.tree.nodes).length,
       constants: {
         maxResist: this.constants.maxResist ?? 75,
         source: (dataSource() || {}),
+        skillsRu: (this.skillsRu && this.skillsRu._meta) || null,
       },
     };
+    this._catalogCache = catalog;
+    return catalog;
   }
 
   defaultState() {
@@ -836,16 +926,17 @@ class BuildLab {
         if (!sup) continue;
         const compat = this._supportCompatibility(sup, skill);
         const effect = compat.compatible ? this._deriveSupportEffect(sup, skill) : null;
+        const supName = this.skillRuName(sup.id, sup.name);
         supportResults.push({ support: sup, compatible: compat.compatible, reason: compat.reason, effect });
         if (effect) {
           if (effect.moreByType.length) {
-            for (const entry of effect.moreByType) bag.damageMore.push({ tokens: entry.tokens, v: entry.v, source: sup.name });
+            for (const entry of effect.moreByType) bag.damageMore.push({ tokens: entry.tokens, v: entry.v, source: supName });
           }
-          if (effect.attackSpeedMore) bag.speedMore.attack.push({ v: effect.attackSpeedMore, source: sup.name });
-          if (effect.castSpeedMore) bag.speedMore.cast.push({ v: effect.castSpeedMore, source: sup.name });
+          if (effect.attackSpeedMore) bag.speedMore.attack.push({ v: effect.attackSpeedMore, source: supName });
+          if (effect.castSpeedMore) bag.speedMore.cast.push({ v: effect.castSpeedMore, source: supName });
           if (effect.critMore) {
-            if (effect.critScope === 'spell') bag.critSpellMore.push({ v: effect.critMore, source: sup.name });
-            else bag.critMore.push({ v: effect.critMore, source: sup.name });
+            if (effect.critScope === 'spell') bag.critSpellMore.push({ v: effect.critMore, source: supName });
+            else bag.critMore.push({ v: effect.critMore, source: supName });
           }
           if (effect.critBonus) bag.critBonus += effect.critBonus;
           if (effect.addedAttack) {
@@ -864,11 +955,11 @@ class BuildLab {
           }
           if (effect.gainAsExtra) {
             for (const [type, pct] of Object.entries(effect.gainAsExtra)) {
-              bag.damageMore.push({ tokens: [type], v: pct, source: `${sup.name} (gain as extra)` });
+              bag.damageMore.push({ tokens: [type], v: pct, source: `${supName} (доп. урон)` });
             }
           }
           if (effect.flatStatLines) {
-            for (const line of effect.flatStatLines) addText(line, { source: 'support', sourceLabel: `Поддержка: ${sup.name}` });
+            for (const line of effect.flatStatLines) addText(line, { source: 'support', sourceLabel: `Поддержка: ${supName}` });
           }
         }
       }
@@ -944,12 +1035,19 @@ class BuildLab {
 
   _supportCompatibility(sup, skill) {
     const tags = new Set(skill.tags || []);
+    const label = (tag) => SUPPORT_TAG_LABELS[tag] || '';
     for (const ex of sup.excludeTypes || []) {
-      if (tags.has(ex)) return { compatible: false, reason: `навык имеет исключающий тег «${ex}»` };
+      if (tags.has(ex)) {
+        const text = label(ex);
+        return { compatible: false, reason: text ? `навык имеет исключающий тег «${text}»` : 'навык относится к исключённому типу' };
+      }
     }
     if ((sup.reqTypes || []).length) {
       const hit = sup.reqTypes.some((req) => tags.has(req));
-      if (!hit) return { compatible: false, reason: `не подходит по тегам (нужен один из: ${sup.reqTypes.join(', ')})` };
+      if (!hit) {
+        const reqs = [...new Set(sup.reqTypes.map(label).filter(Boolean))];
+        return { compatible: false, reason: reqs.length ? `не подходит по тегам (нужен один из: ${reqs.join(', ')})` : 'не подходит по типу умения' };
+      }
     }
     return { compatible: true, reason: '' };
   }
@@ -987,20 +1085,20 @@ class BuildLab {
       if ((m = /^support_.*attack_speed_\+%_final$/.exec(stat)) || /^support_.*_attack_speed_\+%_final$/.exec(stat)) {
         if (!specialWords.test(stat)) {
           attackSpeedMore += value;
-          applied.push(`${value >= 0 ? '+' : ''}${value}% к скорости атаки (more)`);
+          applied.push(`${value >= 0 ? '+' : ''}${value}% к скорости атаки (больше)`);
           handled = true;
         }
       } else if (/^support_.*cast_speed_\+%_final$/.exec(stat)) {
         if (!specialWords.test(stat)) {
           castSpeedMore += value;
-          applied.push(`${value >= 0 ? '+' : ''}${value}% к скорости сотворения (more)`);
+          applied.push(`${value >= 0 ? '+' : ''}${value}% к скорости сотворения (больше)`);
           handled = true;
         }
       } else if (/^support_.*critical.*(chance|strike).*_\+%_final$/.exec(stat)) {
         if (!specialWords.test(stat)) {
           critMore += value;
           critScope = /spell/.test(stat) ? 'spell' : 'all';
-          applied.push(`${value >= 0 ? '+' : ''}${value}% к шансу крита (more)`);
+          applied.push(`${value >= 0 ? '+' : ''}${value}% к шансу крита (больше)`);
           handled = true;
         }
       } else if (/^support_.*(critical.*damage|critical.*multiplier).*_\+%_final$/.exec(stat)) {
@@ -1035,7 +1133,8 @@ class BuildLab {
           else if (isAttack) tokens = ['attack'];
           else tokens = ['generic'];
           moreByType.push({ tokens, v: value });
-          applied.push(`${value >= 0 ? '+' : ''}${value}% больше урона${value < 0 ? ' (меньше)' : ''} (${tokens.join(', ')})`);
+          const tokenLabels = tokens.map((t) => SUPPORT_TOKEN_LABELS[t] || t);
+          applied.push(`${value >= 0 ? '+' : ''}${value}% больше урона${value < 0 ? ' (меньше)' : ''} (${tokenLabels.join(', ')})`);
           handled = true;
         }
       }
@@ -1256,19 +1355,25 @@ class BuildLab {
     const skillInfo = this._skillInfo(state, skill);
 
     // Поддержки
-    const supports = ctx.supportResults.map((row) => ({
-      id: row.support.id,
-      name: row.support.name,
-      tier: row.support.tier,
-      compatible: row.compatible,
-      reason: row.reason,
-      description: row.support.description,
-      applied: row.effect?.applied || [],
-      ignored: row.effect?.ignored || [],
-      tags: row.support.tags,
-      reqTypes: row.support.reqTypes,
-      excludeTypes: row.support.excludeTypes,
-    }));
+    const supports = ctx.supportResults.map((row) => {
+      const ru = this.skillRu(row.support.id);
+      return {
+        id: row.support.id,
+        name: (ru && ru.name) || row.support.name,
+        nameEn: row.support.name,
+        typeRu: (ru && ru.type) || 'Поддержка',
+        tier: row.support.tier,
+        compatible: row.compatible,
+        reason: row.reason,
+        description: (ru && ru.desc) || row.support.description,
+        descriptionEn: row.support.description,
+        applied: row.effect?.applied || [],
+        ignored: row.effect?.ignored || [],
+        tags: row.support.tags,
+        reqTypes: row.support.reqTypes,
+        excludeTypes: row.support.excludeTypes,
+      };
+    });
 
     // Незадействованные эффекты
     const unhandled = ctx.unhandled
@@ -1349,12 +1454,16 @@ class BuildLab {
     }
     const naturalMax = Math.min(skill.maxLevel, Number(skill.naturalMaxLevel) || 20);
     const maxLevelForCharacter = skill.levels.reduce((best, row, index) => (index + 1 <= naturalMax && typeof row.r === 'number' && row.r <= state.level ? index + 1 : best), 1);
+    const ru = this.skillRu(skill.id);
     return {
       id: skill.id,
-      name: skill.name,
+      name: (ru && ru.name) || skill.name,
+      nameEn: skill.name,
       kind: skill.kind,
+      typeRu: (ru && ru.type) || '',
       tags: skill.tags,
-      tagString: skill.tagString,
+      tagsRu: (ru && ru.tags) || [],
+      tagString: (ru && ru.tags && ru.tags.join(', ')) || skill.tagString,
       level: state.gemLevel,
       quality: state.gemQuality,
       maxLevel: Math.min(40, skill.maxLevel),
@@ -1530,7 +1639,7 @@ class BuildLab {
         if (next.dps == null) continue;
         const gain = baseMetrics.dps > 0 ? ((next.dps - baseMetrics.dps) / baseMetrics.dps) * 100 : 0;
         if (gain <= 0.01) continue;
-        rows.push({ id: sup.id, name: sup.name, tier: sup.tier, family: sup.family, gain, applied: effect.applied.slice(0, 3) });
+        rows.push({ id: sup.id, name: this.skillRuName(sup.id, sup.name), tier: sup.tier, family: sup.family, gain, applied: effect.applied.slice(0, 3) });
       }
       rows.sort((a, b) => b.gain - a.gain);
       result.supports = rows.slice(0, 6);
