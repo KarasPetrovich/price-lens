@@ -1248,7 +1248,8 @@ function main() {
 
     // ── Конфигуратор билда ──
     ipcMain.handle('lab:get-tree', () => {
-      if (!labTreeCache) labTreeCache = require('../core/data/game-tree.json');
+      // Русская локализация, реальные игровые координаты и спрайты дерева (poe2db.tw/ru + PoB2).
+      if (!labTreeCache) labTreeCache = require('../core/data/game-tree-ru.json');
       return labTreeCache;
     });
     ipcMain.handle('lab:get', () => {

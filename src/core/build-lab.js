@@ -18,7 +18,9 @@
  * Данные об умениях, дереве и базах — из Path of Building Community (PoE2), см. scripts/build-game-data.js.
  */
 
-const treeData = require('./data/game-tree.json');
+// Дерево с русской локализацией, реальными игровыми координатами и иконками
+// (собирается scripts/build-passive-ru.js из выгрузки poe2db.tw/ru поверх PoB2).
+const treeData = require('./data/game-tree-ru.json');
 const skillsData = require('./data/game-skills.json');
 const skillsRuData = require('./data/game-skills-ru.json');
 const constantsData = require('./data/game-constants.json');
@@ -476,7 +478,15 @@ class BuildLab {
   catalog() {
     if (this._catalogCache) return this._catalogCache;
     const catalog = {
-      classes: this.tree.classes.map((c) => ({ id: c.id, str: c.str, dex: c.dex, int: c.int, ascendancies: c.ascendancies })),
+      classes: this.tree.classes.map((c) => ({
+        id: c.id,
+        nameRu: c.nameRu || c.id,
+        str: c.str,
+        dex: c.dex,
+        int: c.int,
+        startNode: c.startNode,
+        ascendancies: c.ascendancies.map((a) => ({ ...a, nameRu: a.nameRu || a.id })),
+      })),
       slots: GEAR_SLOTS.map((id) => ({ id, label: SLOT_LABELS[id] })),
       skills: this.skills.active
         .map((s) => {
@@ -524,6 +534,7 @@ class BuildLab {
         maxResist: this.constants.maxResist ?? 75,
         source: (dataSource() || {}),
         skillsRu: (this.skillsRu && this.skillsRu._meta) || null,
+        passiveRu: (this.tree && this.tree.ru) || null,
       },
     };
     this._catalogCache = catalog;
@@ -801,6 +812,23 @@ class BuildLab {
     return node.s || [];
   }
 
+  /** Русские строки статов узла для интерфейса (английские остаются для расчётов). */
+  _nodeRuStatTexts(node, state) {
+    if (!node) return [];
+    if (node.f & NODE_ATTRIBUTE) {
+      const choice = state.attributeChoices[node.i] || 'strength';
+      // Выбор хранится по английскому ключу PoB (strength/dexterity/…), а тексты — русские из node.or.
+      const idx = Math.max(0, (node.o || []).findIndex((o) => o.n.toLowerCase() === choice));
+      const opt = (node.or || [])[idx] || (node.or || [])[0];
+      return (opt && opt.s) || node.sr || [];
+    }
+    if (node.f & NODE_CHOICE || (node.or && node.or.length && !(node.f & NODE_ATTRIBUTE))) {
+      const index = clamp(Math.trunc(Number(state.multiChoices[node.i]) || 0), 0, Math.max(0, node.or.length - 1));
+      return node.or[index]?.s || node.sr || [];
+    }
+    return node.sr || [];
+  }
+
   _opsForText(text) {
     if (!this._opsCache.has(text)) this._opsCache.set(text, parseStatLine(text));
     return this._opsCache.get(text);
@@ -857,7 +885,7 @@ class BuildLab {
       else pointsSpent++;
       const info = this._nodeOps(node, state);
       for (const { text, ops } of info.handled) applyOps(bag, ops, { source: 'tree', sourceLabel: 'Дерево пассивов' });
-      for (const text of info.unhandled) addUnhandled(text, `Пассив: ${node.n || node.i}`);
+      for (const text of info.unhandled) addUnhandled(text, `Пассив: ${node.nr || node.n || node.i}`);
     }
 
     // ── Экипировка ──
@@ -1608,10 +1636,11 @@ class BuildLab {
       const score = Math.max(dpsGain, poolPct * 0.9) + resistScore + Math.max(0, chaosGain) * 0.25 + Math.max(0, (next.spirit - metrics.spirit)) * 0.15;
       scored.push({
         id: node.i,
-        name: node.n,
+        name: node.nr || node.n,
         kind: node.a ? 'ascendancy' : node.f & NODE_KEYSTONE ? 'keystone' : node.f & NODE_ATTRIBUTE ? 'attribute' : 'notable',
         ascendancy: node.a || null,
-        stats: this._nodeStatTexts(node, state).slice(0, 4),
+        ascendancyRu: node.aRu || node.a || null,
+        stats: this._nodeRuStatTexts(node, state).slice(0, 4),
         dpsGain,
         poolDelta,
         resistGained,

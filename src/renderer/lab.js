@@ -24,7 +24,7 @@
   let pickerOpen = false;
   let treeQuery = '';
   let treeSearchResults = [];
-  const treeView = { zoom: 1, panX: 0, panY: 0, hoverId: null };
+  const treeView = { zoom: 1, panX: 0, panY: 0, hoverId: null, focusKey: null };
   let canvas = null;
   let tooltipEl = null;
   let dragging = null;
@@ -43,17 +43,18 @@
     gem: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 20 11l-8 9.5L4 11l8-8Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
   };
 
+  // Официальные русские названия классов и восхождений из выгрузки poe2db.tw/ru (1.0).
   const CLASS_RU = {
-    Ranger: 'Рейнджер', Huntress: 'Охотница', Warrior: 'Воин', Duelist: 'Дуэлянт', Mercenary: 'Наёмник',
-    Druid: 'Друид', Witch: 'Ведьма', Sorceress: 'Чародейка', Shadow: 'Тень', Monk: 'Монах',
+    Marauder: 'Дикарь', Witch: 'Ведьма', Ranger: 'Охотница', Duelist: 'Дуэлянт', Shadow: 'Тень', Templar: 'Жрец',
+    Warrior: 'Воин', Sorceress: 'Чародейка', Huntress: 'Копейщица', Mercenary: 'Наёмник', Monk: 'Монах', Druid: 'Друид',
   };
   const ASC_RU = {
-    Deadeye: 'Снайпер', Pathfinder: 'Следопыт', Amazon: 'Амазонка', 'Spirit Walker': 'Ходящая с духами', Ritualist: 'Ритуалистка',
+    Deadeye: 'Снайпер', Pathfinder: 'Следопыт', Amazon: 'Амазонка', 'Spirit Walker': 'Ходящая среди духов', Ritualist: 'Ритуалист',
     Titan: 'Титан', Warbringer: 'Вестник войны', 'Smith of Kitava': 'Кузнец Китавы', 'Master at Arms': 'Мастер оружия', Knight: 'Рыцарь',
-    Tactician: 'Тактик', Witchhunter: 'Ведьмолов', 'Gemling Legionnaire': 'Легионер самоцветов', Oracle: 'Оракул', Shaman: 'Шаман',
-    Infernalist: 'Инферналистка', 'Blood Mage': 'Кровавая волшебница', Lich: 'Лич', Stormweaver: 'Ткачиха бурь', Chronomancer: 'Хрономантка',
-    'Disciple of Varashta': 'Ученица Вараштры', Assassin: 'Убийца', Infiltrator: 'Лазутчик', 'Martial Artist': 'Мастер боевых искусств',
-    Invoker: 'Призыватель', 'Acolyte of Chayula': 'Послушник Чайулы',
+    Tactician: 'Тактик', Witchhunter: 'Охотник на ведьм', 'Gemling Legionnaire': 'Легионер каменитов', Oracle: 'Оракул', Shaman: 'Шаман',
+    Infernalist: 'Инферналист', 'Blood Mage': 'Маг крови', Lich: 'Лич', Stormweaver: 'Ткач бурь', Chronomancer: 'Хрономант',
+    'Disciple of Varashta': 'Ученица Варашты', Assassin: 'Убийца', Infiltrator: 'Лазутчик', 'Martial Artist': 'Мастер боевых искусств',
+    Invoker: 'Заклинатель стихий', 'Acolyte of Chayula': 'Служитель Чаюлы',
   };
   const KIND_LABEL = { spell: 'Чары', attack: 'Атака', minion: 'Приспешник', other: 'Умение' };
   // Внутренние теги PoB2 → русские подписи (для причин несовместимости поддержек).
@@ -259,8 +260,8 @@
     const st = payload.state;
     const res = payload.result;
     const cls = catalog.classes.find((c) => c.id === st.className) || catalog.classes[0];
-    const classOpts = catalog.classes.map((c) => `<option value="${esc(c.id)}"${c.id === st.className ? ' selected' : ''}>${esc(CLASS_RU[c.id] || c.id)}</option>`).join('');
-    const ascOpts = cls.ascendancies.map((a) => `<option value="${esc(a.id)}"${a.id === st.ascendancy ? ' selected' : ''}>${esc(ASC_RU[a.id] || a.id)}</option>`).join('');
+    const classOpts = catalog.classes.map((c) => `<option value="${esc(c.id)}"${c.id === st.className ? ' selected' : ''}>${esc(c.nameRu || ruClass(c.id))}</option>`).join('');
+    const ascOpts = cls.ascendancies.map((a) => `<option value="${esc(a.id)}"${a.id === st.ascendancy ? ' selected' : ''}>${esc(a.nameRu || ruAsc(a.id))}</option>`).join('');
     const p = res.budget.passives;
     const a = res.budget.ascendancy;
     const pPct = Math.min(100, p.available > 0 ? (p.spent / Math.max(1, p.available)) * 100 : 0);
@@ -653,7 +654,7 @@
       `<div class="lab-card-head"><div><div class="lab-micro">ЧТО ВЗЯТЬ СЛЕДУЮЩИМ</div><h3>Рекомендации по сборке</h3></div></div>` +
       `<div class="lab-rec-cols">` +
       `<div class="lab-rec-col"><h4>Пассивные узлы <small>по приросту DPS, пула и резистов</small></h4>${nodeRows || '<p class="lab-empty-note">Нет подходящих узлов: все ключевые узлы с распознанными статами уже взяты.</p>'}</div>` +
-      `<div class="lab-rec-col"><h4>Восхождение${payload.state.ascendancy ? ` · ${esc(ASC_RU[payload.state.ascendancy] || payload.state.ascendancy)}` : ''}</h4>${ascRows || '<p class="lab-empty-note">Выберите восхождение и выделите его узлы на карте дерева.</p>'}` +
+      `<div class="lab-rec-col"><h4>Восхождение${payload.state.ascendancy ? ` · ${esc(ruAsc(payload.state.ascendancy))}` : ''}</h4>${ascRows || '<p class="lab-empty-note">Выберите восхождение и выделите его узлы на карте дерева.</p>'}` +
       `<h4 class="lab-rec-subhead">Поддержки <small>прирост DPS к текущей связке</small></h4>${supRows || '<p class="lab-empty-note">Связка заполнена (5 поддержек) или для текущего навыка нет поддержек с ненулевым эффектом в модели.</p>'}</div>` +
       `</div>` +
       `</section>`
@@ -710,6 +711,7 @@
     if (nodeFlag(node, 8)) return 'jewel';
     if (nodeFlag(node, 16)) return 'ascStart';
     if (nodeFlag(node, 32)) return 'classStart';
+    if (nodeFlag(node, 64)) return 'mastery';
     return 'small';
   }
   function nodeSelectable(node) {
@@ -720,7 +722,7 @@
   }
   function nodeAllowed(node, state) {
     if (!node) return false;
-    if (node.f & 64 || node.f & 128) return false;
+    if (node.f & 128) return false;
     if (node.a && node.a !== state.ascendancy) return false;
     return true;
   }
@@ -736,34 +738,157 @@
     }
     return node.s || [];
   }
+  function ruNodeName(node) {
+    if (node && (node.f & 32)) {
+      const names = (node.cs || []).map(ruClass).join(' · ');
+      if (names) return names;
+    }
+    return (node && (node.nr || node.n)) || 'Узел';
+  }
+  function ruAsc(id) {
+    return (tree && tree.ru && tree.ru.ascNames && tree.ru.ascNames[id]) || ASC_RU[id] || id;
+  }
+  function ruClass(id) {
+    return (tree && tree.ru && tree.ru.classNames && tree.ru.classNames[id]) || CLASS_RU[id] || id;
+  }
+  /** Русские статы узла с учётом выбранных опций (английские остаются для расчётов). */
+  function nodeRuStats(node, state) {
+    if (!node) return [];
+    if (node.f & 4) {
+      const choice = state.attributeChoices?.[node.i] || 'strength';
+      const idx = Math.max(0, (node.o || []).findIndex((o) => o.n.toLowerCase() === choice));
+      const opt = (node.or || [])[idx] || (node.or || [])[0];
+      return (opt && opt.s) || node.sr || node.s || [];
+    }
+    if (node.or && node.or.length) {
+      const idx = Math.max(0, Math.min(node.or.length - 1, Number(state.multiChoices?.[node.i]) || 0));
+      return node.or[idx]?.s || node.sr || [];
+    }
+    return node.sr || node.s || [];
+  }
+  function nodeTypeLabel(node) {
+    const kind = nodeKind(node);
+    if (kind === 'ascStart') return `Старт восхождения${node.a ? ` · ${ruAsc(node.a)}` : ''}`;
+    if (kind === 'classStart') return 'Старт класса';
+    if (node.a) return `Восхождение · ${ruAsc(node.a)}`;
+    if (kind === 'keystone') return 'Ключевой узел';
+    if (kind === 'notable') return 'Ключевой пассив';
+    if (kind === 'attribute') return 'Характеристика';
+    if (kind === 'jewel') return 'Гнездо для самоцвета';
+    if (kind === 'mastery') return 'Мастерство';
+    return 'Пассив';
+  }
+  function startIdsFor(state) {
+    const set = new Set();
+    const cls = catalog.classes.find((c) => c.id === state.className);
+    if (cls?.startNode) set.add(cls.startNode);
+    if (state.ascendancy) {
+      const asc = cls?.ascendancies.find((a) => a.id === state.ascendancy);
+      if (asc?.startNode) set.add(asc.startNode);
+    }
+    return set;
+  }
+
+  // Мягкий поиск по-русски: «сопротивление огню» находит «к сопротивлению огню»,
+  // «жизнь» — «здоровье», «энергощит» — «энергетический щит» и т. п.
+  const SEARCH_SYNONYM_GROUPS = [
+    ['жизн', 'здоров'],
+    ['здоров', 'жизн'],
+    ['энергощ', 'энерг'],
+    ['энергетическ', 'энерг'],
+    ['атрибут', 'характерист'],
+    ['характерист', 'атрибут'],
+    ['сопротивлен', 'резист'],
+    ['резист', 'сопротивлен'],
+  ];
+  function searchNormalize(text) {
+    return String(text ?? '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9+%./-]+/g, ' ').trim();
+  }
+  function searchStem(token) {
+    if (token.length >= 8) return token.slice(0, -2);
+    if (token.length >= 4) return token.slice(0, -1);
+    return token;
+  }
+  function searchAlternatives(token) {
+    const alts = new Set([token, searchStem(token)]);
+    for (const [from, to] of SEARCH_SYNONYM_GROUPS) {
+      if (token.startsWith(from) || from.startsWith(token)) alts.add(to);
+    }
+    return [...alts];
+  }
+  function searchMatches(text, tokens) {
+    const normalized = searchNormalize(text);
+    if (!normalized) return false;
+    const words = normalized.split(/\s+/).filter(Boolean);
+    return tokens.every((token) => searchAlternatives(token).some((alt) => normalized.includes(alt) || words.some((w) => w.startsWith(alt) || w.includes(alt))));
+  }
+
+  function updateTreeSearch() {
+    const q = searchNormalize(treeQuery);
+    if (!q || !tree || !payload) {
+      treeSearchResults = [];
+      const stale = root.querySelector('.lab-tree-results');
+      if (stale) stale.remove();
+      if (canvas) drawTree();
+      return;
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const st = payload.state;
+    const out = [];
+    for (const node of Object.values(tree.nodes)) {
+      if (!nodeAllowed(node, st)) continue;
+      if (node.f & (64 | 128 | 32 | 16)) continue; // мастерства, скрытые choice-узлы и старты не ищем
+      const kind = nodeKind(node);
+      if (kind === 'small' && !(node.f & 4)) continue;
+      const nameHit = searchMatches(`${node.nr || ''} ${node.n || ''}`, tokens);
+      const stats = nodeRuStats(node, st);
+      const statHit = searchMatches([...stats, ...nodeStatTexts(node, st)].join(' '), tokens);
+      if (!nameHit && !statHit) continue;
+      out.push({ node, stats, weight: (nodeFlag(node, 1) ? 2 : 0) + (nodeFlag(node, 2) ? 2 : 0) + (nameHit ? 3 : 0) });
+      if (out.length > 600) break;
+    }
+    out.sort((a, b) => b.weight - a.weight || ruNodeName(a.node).localeCompare(ruNodeName(b.node), 'ru'));
+    treeSearchResults = out.slice(0, 18);
+    const holder = root.querySelector('.lab-tree-results');
+    // Перерисовка только результатов поиска, без полного render(), чтобы не терять фокус поля.
+    const resultsHtml = treeSearchResults.length
+      ? `<div class="lab-tree-results">${treeSearchResults.map((r) => `<div class="lab-tree-result"><div><b>${esc(ruNodeName(r.node))}</b><span>${esc((r.stats || []).join(' · ').slice(0, 150))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-action="${st.allocatedNodes.includes(r.node.i) ? 'deallocate' : 'allocate'}" data-node="${r.node.i}">${st.allocatedNodes.includes(r.node.i) ? 'Снять' : 'Взять'}</button></div>`).join('')}</div>`
+      : '';
+    if (holder) holder.outerHTML = resultsHtml || '<div class="lab-tree-results is-empty">Совпадений нет</div>';
+    else {
+      const searchRow = root.querySelector('.lab-tree-search-row');
+      if (searchRow) searchRow.insertAdjacentHTML('afterend', resultsHtml || '<div class="lab-tree-results is-empty">Совпадений нет</div>');
+    }
+    if (canvas) drawTree();
+  }
 
   function renderTreePanel() {
     const st = payload.state;
     const res = payload.result;
-    const startIds = new Set();
-    const cls = catalog.classes.find((c) => c.id === st.className);
-    if (cls?.startNode) startIds.add(cls.startNode);
-    if (st.ascendancy) {
-      const asc = cls?.ascendancies.find((a) => a.id === st.ascendancy);
-      if (asc?.startNode) startIds.add(asc.startNode);
-    }
+    const startIds = startIdsFor(st);
     const allocated = new Set(st.allocatedNodes || []);
-    const chosen = [...allocated].filter((id) => tree.nodes[id]).map((id) => ({ node: tree.nodes[id], stats: nodeStatTexts(tree.nodes[id], st) }));
-    chosen.sort((a, b) => (b.node.f & 1 ? 1 : 0) - (a.node.f & 1 ? 1 : 0) || (b.node.f & 2 ? 1 : 0) - (a.node.f & 2 ? 1 : 0) || Number(b.node.a ? 1 : 0) - Number(a.node.a ? 1 : 0) || a.node.n.localeCompare(b.node.n));
+    const chosen = [...allocated].filter((id) => tree.nodes[id]).map((id) => ({ node: tree.nodes[id], stats: nodeRuStats(tree.nodes[id], st) }));
+    chosen.sort((a, b) => (b.node.f & 1 ? 1 : 0) - (a.node.f & 1 ? 1 : 0) || (b.node.f & 2 ? 1 : 0) - (a.node.f & 2 ? 1 : 0) || Number(b.node.a ? 1 : 0) - Number(a.node.a ? 1 : 0) || ruNodeName(a.node).localeCompare(ruNodeName(b.node), 'ru'));
     const listHtml = chosen.length
       ? chosen.map(({ node, stats }) => {
           const kind = nodeKind(node);
           let extra = '';
           if (node.f & 4) {
             const val = st.attributeChoices?.[node.i] || 'strength';
-            extra = `<select class="lab-mini-select" data-attr-node="${node.i}"><option value="strength"${val === 'strength' ? ' selected' : ''}>Сила</option><option value="dexterity"${val === 'dexterity' ? ' selected' : ''}>Ловкость</option><option value="intelligence"${val === 'intelligence' ? ' selected' : ''}>Интеллект</option></select>`;
-          } else if (node.o && node.o.length && node.o.length > 1) {
+            const opts = node.o || [];
+            // В 1.0 у узлов-характеристик шесть вариантов: три атрибута, урон, защиты и эффективность затрат.
+            extra = `<select class="lab-mini-select" data-attr-node="${node.i}">${opts.map((o, i) => {
+              const ru = (node.or || [])[i] || { n: o.n };
+              const value = o.n.toLowerCase();
+              return `<option value="${esc(value)}"${val === value ? ' selected' : ''}>${esc(ru.n)}</option>`;
+            }).join('')}</select>`;
+          } else if (node.or && node.or.length > 1) {
             const val = Number(st.multiChoices?.[node.i]) || 0;
-            extra = `<select class="lab-mini-select" data-multi-node="${node.i}">${node.o.map((o, i) => `<option value="${i}"${i === val ? ' selected' : ''}>${esc(o.n.slice(0, 34))}</option>`).join('')}</select>`;
+            extra = `<select class="lab-mini-select" data-multi-node="${node.i}">${node.or.map((o, i) => `<option value="${i}"${i === val ? ' selected' : ''}>${esc(o.n.slice(0, 34))}</option>`).join('')}</select>`;
           }
           return (
             `<div class="lab-tree-row${nodeFlag(node, 1) || nodeFlag(node, 2) ? ' is-major' : ''}">` +
-            `<div class="lab-tree-row-main"><b>${esc(node.n || 'Узел')}</b>${node.a ? `<span class="lab-tag lab-tag-asc">${esc(ASC_RU[node.a] || node.a)}</span>` : ''}${extra}<em>${esc(stats.join(' · ').slice(0, 140))}</em></div>` +
+            `<div class="lab-tree-row-main"><b>${esc(ruNodeName(node))}</b>${node.a ? `<span class="lab-tag lab-tag-asc">${esc(ruAsc(node.a))}</span>` : ''}${extra}<em>${esc(stats.join(' · ').slice(0, 160))}</em></div>` +
             `<button class="lab-x" type="button" data-action="deallocate" data-node="${node.i}" aria-label="Снять узел">×</button>` +
             `</div>`
           );
@@ -775,13 +900,13 @@
       `<section class="lab-card lab-section lab-tree-card">` +
       `<div class="lab-card-head"><div><div class="lab-micro">ДЕРЕВО ПАССИВОВ · ${esc(treeVersionLabel)}</div><h3>Карта и выделенные узлы <small>${res.budget.passives.spent + res.budget.ascendancy.spent} очк.</small></h3></div>` +
       `<div class="lab-tree-tools"><button class="lab-tool-btn" type="button" data-action="tree-zoom-in" title="Приблизить">+</button><button class="lab-tool-btn" type="button" data-action="tree-zoom-out" title="Отдалить">−</button><button class="lab-tool-btn" type="button" data-action="tree-reset" title="Показать всё">⌂</button></div></div>` +
-      `<div class="lab-tree-search-row"><input class="lab-input" id="lab-tree-search" type="search" placeholder="Найти узел: «жизнь», «Fire Damage», «Resolute Technique»…" value="${esc(treeQuery)}" autocomplete="off" /><button class="btn btn-secondary btn-sm" type="button" data-action="tree-clear">Снять всё</button></div>` +
-      (treeSearchResults.length ? `<div class="lab-tree-results">${treeSearchResults.map((r) => `<div class="lab-tree-result"><div><b>${esc(r.node.n || 'Узел')}</b><span>${esc((r.stats || []).join(' · ').slice(0, 130))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-action="${allocated.has(r.node.i) ? 'deallocate' : 'allocate'}" data-node="${r.node.i}">${allocated.has(r.node.i) ? 'Снять' : 'Взять'}</button></div>`).join('')}</div>` : '') +
-      `<div class="lab-tree-wrap" id="lab-tree-wrap"><canvas id="lab-tree-canvas" class="lab-tree-canvas" aria-label="Карта дерева пассивных умений"></canvas><div class="lab-tree-tooltip" id="lab-tree-tooltip" hidden></div><div class="lab-tree-legend"><span><i class="is-alloc"></i>выделено</span><span><i class="is-notable"></i>ключевой узел</span><span><i class="is-asc"></i>восхождение</span><span><i></i>доступно</span></div></div>` +
+      `<div class="lab-tree-search-row"><input class="lab-input" id="lab-tree-search" type="search" placeholder="Поиск узла: «здоровье», «сопротивление огню»…" value="${esc(treeQuery)}" autocomplete="off" /><button class="btn btn-secondary btn-sm" type="button" data-action="tree-clear">Снять всё</button></div>` +
+      (treeSearchResults.length ? `<div class="lab-tree-results">${treeSearchResults.map((r) => `<div class="lab-tree-result"><div><b>${esc(ruNodeName(r.node))}</b><span>${esc((r.stats || []).join(' · ').slice(0, 140))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-action="${allocated.has(r.node.i) ? 'deallocate' : 'allocate'}" data-node="${r.node.i}">${allocated.has(r.node.i) ? 'Снять' : 'Взять'}</button></div>`).join('')}</div>` : '') +
+      `<div class="lab-tree-wrap" id="lab-tree-wrap"><canvas id="lab-tree-canvas" class="lab-tree-canvas" aria-label="Карта дерева пассивных умений Path of Exile 2"></canvas><div class="lab-tree-tooltip" id="lab-tree-tooltip" hidden></div><div class="lab-tree-legend"><span><i class="is-alloc"></i>выделено</span><span><i class="is-notable"></i>ключевой узел</span><span><i class="is-asc"></i>восхождение</span><span><i class="is-mastery"></i>мастерство</span><span><i></i>доступно</span></div></div>` +
       `<div class="lab-tree-selected">` +
       (chosen.length
         ? `<div class="lab-tree-list">${listHtml}</div>`
-        : `<p class="lab-empty-note">Кликните по узлу на карте или найдите его поиском — кратчайший путь от старта класса выделится автоматически. Повторный клик снимает узел и всё, что потеряло связь со стартом.</p>`) +
+        : `<p class="lab-empty-note">Кликните по узлу на карте или найдите его поиском — кратчайший путь от старта класса выделится автоматически. Повторный клик снимает узел и всё, что потеряло связь со стартом. Колёсико мыши — масштаб, перетаскивание — перемещение; мастерства показаны для ориентира.</p>`) +
       `</div>` +
       `</section>`
     );
@@ -803,7 +928,7 @@
       `<div class="lab-grid">` +
       `<aside class="lab-col lab-col-left">${renderCharacter()}${renderSupports()}${renderGear()}</aside>` +
       `<div class="lab-col lab-col-main">${renderMetrics()}${renderResists()}${renderTreePanel()}${renderRecommendations()}${renderWarnings()}${stagePlan()}${renderUnhandled()}` +
-      `<p class="lab-footnote">Упрощённая прозрачная модель: жизнь и мана по формулам PoB 2, защиты и урон — из распознанных статов дерева и предметов; DoT, ailments и условные модификаторы не учитываются. Данные умений, дерева и баз — Path of Building Community (PoE2), ${esc(catalog.constants?.source?.commit ? `коммит ${catalog.constants.source.commit.slice(0, 7)}` : '')}. Русские игровые карточки умений — официальная локализация Path of Exile 2 (poe2db.tw/ru), ${esc(catalog.constants?.skillsRu?.generatedAt ? `обновлено ${String(catalog.constants.skillsRu.generatedAt).slice(0, 10)}` : '')}.</p>` +
+      `<p class="lab-footnote">Упрощённая прозрачная модель: жизнь и мана по формулам PoB 2, защиты и урон — из распознанных статов дерева и предметов; DoT, ailments и условные модификаторы не учитываются. Данные умений, дерева и баз — Path of Building Community (PoE2), ${esc(catalog.constants?.source?.commit ? `коммит ${catalog.constants.source.commit.slice(0, 7)}` : '')}. Раскладка, иконки и русские названия/описания пассивов — выгрузка Path of Exile 2 с poe2db.tw/ru, ${esc(catalog.constants?.passiveRu?.generatedAt ? `обновлено ${String(catalog.constants.passiveRu.generatedAt).slice(0, 10)}` : '')}. Русские игровые карточки умений — официальная локализация Path of Exile 2 (poe2db.tw/ru), ${esc(catalog.constants?.skillsRu?.generatedAt ? `обновлено ${String(catalog.constants.skillsRu.generatedAt).slice(0, 10)}` : '')}.</p>` +
       `</div></div></div>`;
 
     // CSP запрещает инлайновые style-атрибуты в HTML, поэтому ширины полос задаём через CSSOM.
@@ -831,51 +956,283 @@
     }
   }
 
-  function updateTreeSearch() {
-    const q = treeQuery.trim().toLowerCase();
-    if (!q || !tree || !payload) { treeSearchResults = []; return; }
-    const st = payload.state;
-    const out = [];
-    for (const node of Object.values(tree.nodes)) {
-      if (!nodeAllowed(node, st)) continue;
-      if (node.f & (64 | 128 | 32)) continue;
-      if (node.f & 16) continue;
-      const kind = nodeKind(node);
-      if (kind === 'small' && !(node.f & 4)) continue;
-      const nameHit = (node.n || '').toLowerCase().includes(q);
-      const stats = nodeStatTexts(node, st);
-      const statHit = stats.some((s) => s.toLowerCase().includes(q));
-      if (!nameHit && !statHit) continue;
-      out.push({ node, stats, weight: (nodeFlag(node, 1) ? 2 : 0) + (nodeFlag(node, 2) ? 2 : 0) + (nameHit ? 3 : 0) });
-      if (out.length > 400) break;
-    }
-    out.sort((a, b) => b.weight - a.weight || (a.node.n || '').localeCompare(b.node.n || ''));
-    treeSearchResults = out.slice(0, 18);
-    const holder = root.querySelector('.lab-tree-results');
-    // Перерисовка только результатов поиска, без полного render(), чтобы не терять фокус поля.
-    const resultsHtml = treeSearchResults.length
-      ? `<div class="lab-tree-results">${treeSearchResults.map((r) => `<div class="lab-tree-result"><div><b>${esc(r.node.n || 'Узел')}</b><span>${esc((r.stats || []).join(' · ').slice(0, 130))}</span></div><button class="btn btn-secondary btn-sm" type="button" data-action="${payload.state.allocatedNodes.includes(r.node.i) ? 'deallocate' : 'allocate'}" data-node="${r.node.i}">${payload.state.allocatedNodes.includes(r.node.i) ? 'Снять' : 'Взять'}</button></div>`).join('')}</div>`
-      : '';
-    if (holder) holder.outerHTML = resultsHtml || '<div class="lab-tree-results is-empty">Совпадений нет</div>';
-    else {
-      const searchRow = root.querySelector('.lab-tree-search-row');
-      if (searchRow) searchRow.insertAdjacentHTML('afterend', resultsHtml || '<div class="lab-tree-results is-empty">Совпадений нет</div>');
-    }
+  // ── canvas ──
+  const TREE_ASSET_BASE = '../../assets/passive-tree/';
+  const drawState = { width: 0, height: 0, dpr: 1, nodes: [], segments: null, tree: null };
+  let treeArt = null;
+  let treeRedrawRaf = 0;
+  let treeAdjacency = null;
+  let previewCache = null;
+
+  function scheduleTreeDraw() {
+    if (treeRedrawRaf) return;
+    treeRedrawRaf = requestAnimationFrame(() => { treeRedrawRaf = 0; drawTree(); });
   }
 
-  // ── canvas ──
-  const drawState = { nodes: [], scale: 1, offsetX: 0, offsetY: 0, width: 0, height: 0, dpr: 1 };
+  function ensureTreeArt() {
+    if (!tree || !tree.ru || !tree.ru.sprites) return null;
+    if (treeArt && treeArt.tree === tree) return treeArt;
+    const sprites = tree.ru.sprites;
+    const images = new Map();
+    const load = (file) => {
+      if (!file || images.has(file)) return;
+      const entry = { img: new Image(), ok: false };
+      images.set(file, entry);
+      entry.img.onload = () => { entry.ok = true; scheduleTreeDraw(); };
+      entry.img.onerror = () => { entry.ok = false; };
+      entry.img.src = TREE_ASSET_BASE + file;
+    };
+    for (const key of ['normal', 'notable', 'keystone', 'frame', 'group']) load(sprites[key] && sprites[key].file);
+    const mastery = new Map();
+    for (const [iconPath, file] of Object.entries(tree.ru.masteryIcons || {})) {
+      const entry = { img: new Image(), ok: false };
+      mastery.set(iconPath, entry);
+      entry.img.onload = () => { entry.ok = true; scheduleTreeDraw(); };
+      entry.img.onerror = () => { entry.ok = false; };
+      entry.img.src = TREE_ASSET_BASE + file;
+    }
+    treeArt = { tree, images, mastery };
+    return treeArt;
+  }
+
+  function buildAdjacency() {
+    if (treeAdjacency) return treeAdjacency;
+    const adj = new Map();
+    for (const node of Object.values(tree.nodes)) {
+      if (!adj.has(node.i)) adj.set(node.i, []);
+      for (const conn of node.c || []) {
+        if (!tree.nodes[conn]) continue;
+        adj.get(node.i).push(conn);
+      }
+    }
+    treeAdjacency = adj;
+    return adj;
+  }
+
+  /** Кратчайший путь от стартов/выделенных узлов до наведённого узла (для подсветки). */
+  function previewPath(state, targetId) {
+    if (targetId == null) return null;
+    const allocatedKey = (state.allocatedNodes || []).join(',');
+    const key = `${state.className}|${state.ascendancy}|${allocatedKey}|${targetId}`;
+    if (previewCache && previewCache.key === key) return previewCache;
+    const path = new Set();
+    const target = tree.nodes[targetId];
+    if (target && nodeAllowed(target, state) && nodeSelectable(target) && !state.allocatedNodes.includes(targetId)) {
+      const adj = buildAdjacency();
+      const allowed = (id) => { const n = tree.nodes[id]; return n && nodeAllowed(n, state) && !(n.f & 64); };
+      const parent = new Map();
+      const queue = [];
+      for (const id of [...startIdsFor(state), ...state.allocatedNodes]) {
+        if (tree.nodes[id] && allowed(id) && !parent.has(id)) { parent.set(id, null); queue.push(id); }
+      }
+      let found = false;
+      for (let head = 0; head < queue.length && !found; head++) {
+        const cur = queue[head];
+        for (const next of adj.get(cur) || []) {
+          if (parent.has(next) || !allowed(next)) continue;
+          parent.set(next, cur);
+          if (next === targetId) { found = true; break; }
+          queue.push(next);
+        }
+      }
+      if (found) {
+        let cur = targetId;
+        while (cur != null) { path.add(cur); cur = parent.get(cur); }
+      }
+    }
+    previewCache = { key, path };
+    return previewCache;
+  }
+
+  function baseTreeScale(w = drawState.width || 640, h = drawState.height || 470) {
+    const b = tree.bounds;
+    return Math.min(w / Math.max(1, b.maxX - b.minX), h / Math.max(1, b.maxY - b.minY)) * 0.93;
+  }
+
+  /** Приблизить дерево к узлу (старту класса/восхождения) — как игровой вид вокруг героя. */
+  function focusTreeOnNode(node, zoom) {
+    if (!node) { treeView.zoom = 1; treeView.panX = 0; treeView.panY = 0; return; }
+    const b = tree.bounds;
+    const base = baseTreeScale();
+    treeView.zoom = zoom;
+    treeView.panX = -(node.x - (b.minX + b.maxX) / 2) * base * zoom;
+    treeView.panY = -(node.y - (b.minY + b.maxY) / 2) * base * zoom;
+  }
+
+  /** Первый показ — вокруг старта класса; смена восхождения — к его старту; смена класса — снова к старту. */
+  function syncTreeFocus() {
+    if (!tree || !payload || !catalog || !drawState.width) return;
+    const st = payload.state;
+    const cls = catalog.classes.find((c) => c.id === st.className);
+    const key = `${st.className}|${st.ascendancy}`;
+    if (treeView.focusKey === key) return;
+    const prev = treeView.focusKey;
+    treeView.focusKey = key;
+    let targetId = cls && cls.startNode;
+    if (prev) {
+      const prevClass = prev.split('|')[0];
+      const asc = cls && cls.ascendancies.find((a) => a.id === st.ascendancy);
+      if (prevClass === st.className && asc && asc.startNode) targetId = asc.startNode;
+    }
+    focusTreeOnNode(targetId != null ? tree.nodes[targetId] : null, 6.5);
+  }
+
+  function treeTransform() {
+    const b = tree.bounds;
+    const w = drawState.width || 640;
+    const h = drawState.height || 470;
+    const bw = Math.max(1, b.maxX - b.minX);
+    const bh = Math.max(1, b.maxY - b.minY);
+    const scale = Math.min(w / bw, h / bh) * 0.93 * treeView.zoom;
+    const cx = (b.minX + b.maxX) / 2;
+    const cy = (b.minY + b.maxY) / 2;
+    return {
+      scale, cx, cy, w, h,
+      toScreen(node) {
+        return { x: (node.x - cx) * scale + w / 2 + treeView.panX, y: (node.y - cy) * scale + h / 2 + treeView.panY };
+      },
+    };
+  }
+
+  function buildSegments() {
+    if (drawState.segments && drawState.segments.tree === tree) return drawState.segments.list;
+    const nodes = tree.nodes;
+    const constants = tree.constants || {};
+    const orbitRadii = constants.orbitRadii || [];
+    const skillsPerOrbit = constants.skillsPerOrbit || [];
+    const list = [];
+    for (const node of Object.values(nodes)) {
+      for (const connId of node.c || []) {
+        if (connId < node.i) continue;
+        const other = nodes[connId];
+        if (!other) continue;
+        // В игре дерево восхождений отдельное: не рисуем длинные связи «старт класса → колесо восхождения».
+        if (Boolean(node.a) !== Boolean(other.a)) continue;
+        const isAsc = Boolean(node.a);
+        let conn = (node.ec || []).find((e) => e.to === connId);
+        if (!conn && other.ec) conn = other.ec.find((e) => e.to === node.i);
+        let radius = null;
+        let swap = false;
+        // Для колёс восхождений PoB переставляет узлы по кольцу, поэтому координаты orbitX/orbitY
+        // из сырой выгрузки туда не подходят — там рисуем прямые связи.
+        if (!isAsc && conn && conn.orbit > 0 && conn.orbitX !== undefined && conn.orbitY !== undefined) {
+          const r = orbitRadii[conn.orbit + 1];
+          if (Number.isFinite(r)) {
+            radius = r;
+            const side = (other.y - node.y) * conn.orbitX + (node.x - other.x) * conn.orbitY + (node.x * other.y - other.x * node.y);
+            swap = !(side > 0);
+          }
+        }
+        if (!isAsc && radius == null && node.gr != null && node.gr === other.gr && node.orb === other.orb) {
+          const orb = Math.abs(Number(node.orb) || 0);
+          const r = orbitRadii[orb];
+          const count = skillsPerOrbit[orb] || 0;
+          if (Number.isFinite(r) && r > 0 && count > 0) {
+            radius = r;
+            const diff = ((Number(node.oi) - Number(other.oi)) % count + count) % count;
+            swap = diff > count / 2;
+          }
+        }
+        list.push({ a: node, b: other, radius, swap });
+      }
+    }
+    drawState.segments = { tree, list };
+    return list;
+  }
+
+  function traceSegment(ctx, seg) {
+    const { a, b, radius, swap } = seg;
+    if (radius == null) {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      return;
+    }
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const R = Math.max(radius, len / 2);
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const h = Math.sqrt(Math.max(0, R * R - len * len / 4));
+    const anti = !swap;
+    const sgn = anti ? -1 : 1;
+    const cx = mx + (-dy / len) * h * sgn;
+    const cy = my + (dx / len) * h * sgn;
+    ctx.arc(cx, cy, R, Math.atan2(a.y - cy, a.x - cx), Math.atan2(b.y - cy, b.x - cx), anti);
+  }
+
+  function iconForNode(node, kind) {
+    if (!treeArt) return null;
+    const sprites = tree.ru.sprites;
+    if (kind === 'mastery') {
+      const entry = treeArt.mastery.get(node.icon);
+      if (!entry || !entry.ok) return null;
+      const w = 84;
+      const h = 84;
+      return { img: entry.img, sx: 0, sy: 0, sw: entry.img.naturalWidth || 39, sh: entry.img.naturalHeight || 39, w, h };
+    }
+    const setKey = kind === 'keystone' ? 'keystone' : (kind === 'notable' || kind === 'jewel') ? 'notable' : 'normal';
+    const set = sprites[setKey];
+    if (!set) return null;
+    const coord = set.coords && set.coords[node.icon];
+    const entry = treeArt.images.get(set.file);
+    if (!coord || !entry || !entry.ok) return null;
+    const scale = kind === 'classStart' ? 2.2 : kind === 'ascStart' ? 1.25 : 1;
+    return { img: entry.img, sx: coord.x, sy: coord.y, sw: coord.w, sh: coord.h, w: coord.w * 2 * scale, h: coord.h * 2 * scale };
+  }
+
+  function frameForNode(node, kind, allocated, canAllocate, hovered) {
+    if (!treeArt || kind === 'mastery' || kind === 'classStart') return null;
+    const sprites = tree.ru.sprites;
+    const frameSet = sprites.frame;
+    if (!frameSet) return null;
+    const stateKey = allocated ? 'Allocated' : canAllocate ? 'CanAllocate' : 'Unallocated';
+    let key = null;
+    if (kind === 'keystone') key = `KeystoneFrame${stateKey}`;
+    else if (kind === 'notable') key = node.a ? `AscendancyFrameNotable${stateKey}` : `NotableFrame${stateKey}`;
+    else if (kind === 'jewel') key = `JewelFrame${stateKey}`;
+    else if (kind === 'ascStart') key = 'AscendancyStartNode';
+    else if (node.a) key = `AscendancyFrameNormal${stateKey}`;
+    else if (allocated) key = 'PSSkillFrameActive';
+    else if (hovered) key = 'PSSkillFrameHighlighted';
+    else key = 'PSSkillFrame';
+    const coord = key && frameSet.coords && frameSet.coords[key];
+    const entry = treeArt.images.get(frameSet.file);
+    if (!coord || !entry || !entry.ok) return null;
+    return { img: entry.img, sx: coord.x, sy: coord.y, sw: coord.w, sh: coord.h, w: coord.w * 2, h: coord.h * 2 };
+  }
+
+  function drawSprite(ctx, node, sprite, alpha) {
+    if (!sprite) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (sprite.circle) ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite.img, sprite.sx, sprite.sy, sprite.sw, sprite.sh, node.x - sprite.w / 2, node.y - sprite.h / 2, sprite.w, sprite.h);
+    ctx.restore();
+  }
+
+  function drawNodeIcon(ctx, node, icon, alpha) {
+    if (!icon) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, Math.min(icon.w, icon.h) / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(icon.img, icon.sx, icon.sy, icon.sw, icon.sh, node.x - icon.w / 2, node.y - icon.h / 2, icon.w, icon.h);
+    ctx.restore();
+  }
 
   function attachCanvas() {
     const wrap = document.getElementById('lab-tree-wrap');
     canvas = document.getElementById('lab-tree-canvas');
     tooltipEl = document.getElementById('lab-tree-tooltip');
     if (!wrap || !canvas || !tree) return;
+    ensureTreeArt();
     if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null; }
     const resize = () => {
       const rect = wrap.getBoundingClientRect();
       const w = Math.max(320, Math.floor(rect.width));
-      const h = Math.max(300, Math.floor(wrap.dataset.h ? Number(wrap.dataset.h) : 430));
+      const h = Math.max(360, Math.min(580, Math.round(w * 0.96)));
       wrap.style.height = `${h}px`;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.floor(w * dpr);
@@ -885,28 +1242,12 @@
       drawState.width = w;
       drawState.height = h;
       drawState.dpr = dpr;
+      syncTreeFocus();
       drawTree();
     };
     resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(wrap);
     resize();
-  }
-
-  function fitTransform() {
-    const b = tree.bounds;
-    const w = drawState.width || 640;
-    const h = drawState.height || 430;
-    const sc = Math.min(w / (b.maxX - b.minX || 1), h / (b.maxY - b.minY || 1));
-    return { baseScale: sc * 0.92, cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, w, h };
-  }
-
-  function nodeToScreen(node) {
-    const f = fitTransform();
-    const scale = f.baseScale * treeView.zoom;
-    return {
-      x: (node.x - f.cx) * scale + f.w / 2 + treeView.panX,
-      y: (node.y - f.cy) * scale + f.h / 2 + treeView.panY,
-    };
   }
 
   function drawTree() {
@@ -916,132 +1257,261 @@
     const w = drawState.width, h = drawState.height, dpr = drawState.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    // фон
     const grad = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.72);
     grad.addColorStop(0, 'rgba(29, 36, 58, 0.55)');
     grad.addColorStop(1, 'rgba(9, 11, 17, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
+    ensureTreeArt();
     const st = payload.state;
     const allocated = new Set(st.allocatedNodes || []);
-    const cls = catalog.classes.find((c) => c.id === st.className);
-    const startIds = new Set();
-    if (cls?.startNode) startIds.add(cls.startNode);
-    if (st.ascendancy) {
-      const asc = cls?.ascendancies.find((a) => a.id === st.ascendancy);
-      if (asc?.startNode) startIds.add(asc.startNode);
+    const startIds = startIdsFor(st);
+    const tr = treeTransform();
+    const px = 1 / tr.scale;
+    const sprites = (tree.ru && tree.ru.sprites) || {};
+    const hoverId = treeView.hoverId;
+    const hoveredNode = hoverId != null ? tree.nodes[hoverId] : null;
+    const preview = hoveredNode ? previewPath(st, hoverId) : null;
+    const previewNodes = preview ? preview.path : new Set();
+    const previewEdges = new Set();
+    if (preview) {
+      const arr = [...preview.path];
+      for (let i = 1; i < arr.length; i++) {
+        const a = arr[i - 1], b = arr[i];
+        previewEdges.add(a < b ? `${a}-${b}` : `${b}-${a}`);
+      }
     }
-    const nodes = tree.nodes;
-    const visible = [];
-    const posCache = new Map();
-    const screenOf = (node) => {
-      let p = posCache.get(node.i);
-      if (!p) { p = nodeToScreen(node); posCache.set(node.i, p); }
-      return p;
-    };
-    for (const id in nodes) {
-      const node = nodes[id];
+
+    // Видимые узлы (по текущему восхождению и границам экрана).
+    const screenById = new Map();
+    const visibleIds = new Set();
+    for (const node of Object.values(tree.nodes)) {
       if (!nodeAllowed(node, st)) continue;
-      if (node.f & 64) continue;
-      const p = screenOf(node);
-      if (p.x < -30 || p.y < -30 || p.x > w + 30 || p.y > h + 30) continue;
-      visible.push(node);
+      const p = tr.toScreen(node);
+      if (p.x < -90 || p.y < -90 || p.x > w + 90 || p.y > h + 90) continue;
+      visibleIds.add(node.i);
+      screenById.set(node.i, p);
     }
-    const visibleIds = new Set(visible.map((n) => n.i));
-    // рёбра
-    ctx.lineWidth = 1;
-    for (const node of visible) {
-      const p = screenOf(node);
-      for (const conn of node.c || []) {
-        if (conn < node.i) continue;
-        const other = nodes[conn];
-        if (!other || !visibleIds.has(conn)) continue;
-        const q = screenOf(other);
-        const both = allocated.has(node.i) && allocated.has(conn);
-        const either = allocated.has(node.i) || allocated.has(conn);
-        ctx.strokeStyle = both ? 'rgba(229, 188, 120, 0.62)' : either ? 'rgba(229, 188, 120, 0.2)' : 'rgba(150, 165, 200, 0.085)';
+
+    ctx.save();
+    ctx.translate(w / 2 + treeView.panX, h / 2 + treeView.panY);
+    ctx.scale(tr.scale, tr.scale);
+    ctx.translate(-tr.cx, -tr.cy);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Связи: дуги по орбитам, как в игре.
+    const batches = new Map();
+    const addSegment = (key, style, widthPx, seg) => {
+      let batch = batches.get(key);
+      if (!batch) { batch = { style, widthPx, list: [] }; batches.set(key, batch); }
+      batch.list.push(seg);
+    };
+    for (const seg of buildSegments()) {
+      const a = seg.a, b = seg.b;
+      if (!visibleIds.has(a.i) && !visibleIds.has(b.i)) continue;
+      const allocA = allocated.has(a.i), allocB = allocated.has(b.i);
+      const edgeKey = a.i < b.i ? `${a.i}-${b.i}` : `${b.i}-${a.i}`;
+      if (previewEdges.has(edgeKey)) addSegment('preview', 'rgba(124, 200, 255, 0.95)', 2.0, seg);
+      else if (allocA && allocB) addSegment('alloc', 'rgba(243, 201, 128, 0.9)', 1.9, seg);
+      else if (allocA || allocB) addSegment('half', 'rgba(243, 201, 128, 0.3)', 1.1, seg);
+      else if (previewNodes.has(a.i) || previewNodes.has(b.i)) addSegment('preview-dim', 'rgba(124, 200, 255, 0.45)', 1.5, seg);
+      else addSegment('default', 'rgba(128, 146, 186, 0.13)', Math.max(0.65, Math.min(1.15, tr.scale * 55)), seg);
+    }
+    for (const [key, batch] of batches) {
+      if (key === 'alloc' || key === 'preview') {
         ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(q.x, q.y);
+        for (const seg of batch.list) traceSegment(ctx, seg);
+        ctx.strokeStyle = key === 'alloc' ? 'rgba(243, 201, 128, 0.16)' : 'rgba(124, 200, 255, 0.16)';
+        ctx.lineWidth = (key === 'alloc' ? 6.5 : 7) * px;
         ctx.stroke();
       }
+      ctx.beginPath();
+      for (const seg of batch.list) traceSegment(ctx, seg);
+      ctx.strokeStyle = batch.style;
+      ctx.lineWidth = batch.widthPx * px;
+      ctx.stroke();
     }
-    // узлы
-    const searchIds = new Set(treeSearchResults.map((r) => r.node.i));
-    for (const node of visible) {
-      const p = screenOf(node);
-      const kind = nodeKind(node);
-      const isAllocated = allocated.has(node.i);
-      const isStart = startIds.has(node.i) || kind === 'ascStart' || kind === 'classStart';
-      const isAsc = Boolean(node.a);
-      const isHover = treeView.hoverId === node.i;
-      const isSearch = searchIds.has(node.i);
-      let r = 2.1;
-      if (kind === 'notable') r = 4.2;
-      else if (kind === 'keystone') r = 5.6;
-      else if (kind === 'attribute') r = 2.9;
-      else if (kind === 'jewel') r = 4;
-      else if (isStart) r = 5.5;
-      if (isStart) {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = isAsc ? 'rgba(143, 190, 255, 0.55)' : 'rgba(229, 188, 120, 0.5)';
-        ctx.fill();
-        continue;
-      }
-      if (kind === 'keystone') {
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - r);
-        ctx.lineTo(p.x + r, p.y);
-        ctx.lineTo(p.x, p.y + r);
-        ctx.lineTo(p.x - r, p.y);
-        ctx.closePath();
-        ctx.fillStyle = isAllocated ? '#ffd98d' : isAsc ? 'rgba(143, 190, 255, 0.35)' : 'rgba(190, 170, 130, 0.55)';
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        if (isAllocated) {
-          ctx.fillStyle = '#f0c37a';
-          ctx.fill();
-        } else if (kind === 'notable' || kind === 'attribute' || kind === 'jewel') {
-          ctx.fillStyle = isAsc ? 'rgba(143, 190, 255, 0.26)' : 'rgba(162, 178, 214, 0.34)';
-          ctx.fill();
-        } else {
-          ctx.fillStyle = isAsc ? 'rgba(143, 190, 255, 0.14)' : 'rgba(140, 155, 190, 0.2)';
-          ctx.fill();
+
+    // Медальоны стартов классов (фон под узлами).
+    const groupSprite = sprites.group;
+    const groupEntry = groupSprite ? treeArt && treeArt.images.get(groupSprite.file) : null;
+    const groupImg = groupEntry && groupEntry.ok ? groupEntry.img : null;
+    const startNodes = [];
+    for (const node of Object.values(tree.nodes)) {
+      if (!(node.f & 32)) continue;
+      startNodes.push(node);
+      if (groupImg) {
+        const isCurrent = startIds.has(node.i);
+        const key = isCurrent ? 'startNode:MainCircleActive' : 'startNode:MainCircle';
+        const coord = groupSprite.coords && groupSprite.coords[key];
+        if (coord) {
+          const size = 820;
+          ctx.save();
+          ctx.globalAlpha = isCurrent ? 0.95 : 0.5;
+          ctx.drawImage(groupImg, coord.x, coord.y, coord.w, coord.h, node.x - size / 2, node.y - size / 2, size, size);
+          ctx.restore();
         }
       }
-      if (isAllocated) {
-        ctx.strokeStyle = 'rgba(255, 236, 190, 0.85)';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+    }
+
+    // Узлы.
+    const searchIds = new Set(treeSearchResults.map((r) => r.node.i));
+    const ranks = { small: 0, attribute: 0, jewel: 1, mastery: 1, notable: 2, keystone: 3, ascStart: 4, classStart: 5 };
+    const drawList = [];
+    for (const node of Object.values(tree.nodes)) {
+      if (!visibleIds.has(node.i)) continue;
+      drawList.push(node);
+    }
+    drawList.sort((a, b) => (ranks[nodeKind(a)] ?? 0) - (ranks[nodeKind(b)] ?? 0));
+    drawState.nodes = [];
+    for (const node of drawList) {
+      const kind = nodeKind(node);
+      const isAllocated = allocated.has(node.i);
+      const isHover = hoverId === node.i;
+      const isSearch = searchIds.has(node.i);
+      const isPreview = previewNodes.has(node.i);
+      let canAllocate = false;
+      if (!isAllocated && nodeSelectable(node)) {
+        for (const nb of buildAdjacency().get(node.i) || []) {
+          if ((allocated.has(nb) || startIds.has(nb)) && nodeAllowed(tree.nodes[nb], st)) { canAllocate = true; break; }
+        }
       }
-      if (isHover || isSearch) {
+      const icon = iconForNode(node, kind);
+      const frame = frameForNode(node, kind, isAllocated, canAllocate, isHover);
+      const alpha = isAllocated ? 1 : kind === 'mastery' ? 0.72 : canAllocate ? 0.94 : 0.66;
+
+      if (isAllocated && kind !== 'classStart') {
+        const radius = frame ? frame.w * 0.44 : icon ? Math.min(icon.w, icon.h) * 0.6 : 46;
+        const glow = ctx.createRadialGradient(node.x, node.y, 0, node.x, node.y, radius);
+        glow.addColorStop(0, 'rgba(255, 205, 120, 0.22)');
+        glow.addColorStop(1, 'rgba(255, 205, 120, 0)');
+        ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r + 3.2, 0, Math.PI * 2);
-        ctx.strokeStyle = isHover ? 'rgba(255, 255, 255, 0.9)' : 'rgba(118, 213, 165, 0.85)';
-        ctx.lineWidth = 1.4;
+        ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (kind === 'mastery') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 58, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(16, 20, 33, 0.86)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(190, 160, 110, 0.42)';
+        ctx.lineWidth = 2.4 * px;
         ctx.stroke();
+        ctx.restore();
+        drawNodeIcon(ctx, node, icon, alpha);
+        if (!icon) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, 34, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(120, 136, 170, 0.28)';
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (kind === 'classStart') {
+        drawNodeIcon(ctx, node, icon, alpha);
+      } else {
+        drawNodeIcon(ctx, node, icon, alpha);
+        if (frame) drawSprite(ctx, node, frame, isAllocated ? 1 : canAllocate ? 0.95 : 0.78);
+        if (!icon) {
+          const r = kind === 'keystone' ? 60 : kind === 'notable' ? 42 : 30;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(150, 165, 200, 0.3)';
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Подсветка наведения, поиска и предпросмотра пути.
+      let ringColor = null;
+      if (isHover) ringColor = 'rgba(255, 255, 255, 0.92)';
+      else if (isSearch) ringColor = 'rgba(118, 213, 165, 0.9)';
+      else if (isPreview) ringColor = 'rgba(124, 200, 255, 0.85)';
+      if (ringColor) {
+        const r = frame ? frame.w * 0.52 : icon ? Math.max(icon.w, icon.h) * 0.5 + 2 : 34;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, r + 5 * px, 0, Math.PI * 2);
+        ctx.strokeStyle = ringColor;
+        ctx.globalAlpha = 0.3;
+        ctx.lineWidth = 5 * px;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
+        ctx.lineWidth = 1.8 * px;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const p = screenById.get(node.i);
+      let hitWorld = 51;
+      if (kind === 'keystone') hitWorld = 109;
+      else if (kind === 'notable') hitWorld = node.a ? 100 : 76;
+      else if (kind === 'jewel') hitWorld = 76;
+      else if (kind === 'mastery') hitWorld = 58;
+      else if (kind === 'classStart') hitWorld = 380;
+      else if (kind === 'ascStart') hitWorld = 45;
+      drawState.nodes.push({ node, sx: p.x, sy: p.y, r: Math.max(9, hitWorld * tr.scale) });
+    }
+    ctx.restore();
+
+    // Подписи текущего класса/восхождения и стартов (в экранных координатах).
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const drawLabel = (text, x, y, color, size = 12.5) => {
+      if (!text) return;
+      ctx.font = `700 ${size}px Manrope, "Segoe UI", sans-serif`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(6, 8, 14, 0.92)';
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+    };
+    if (treeView.zoom >= 2.2) {
+      for (const node of startNodes) {
+        const p = screenById.get(node.i);
+        if (!p) continue;
+        if (startIds.has(node.i)) {
+          const names = (node.cs || []).map(ruClass).join(' · ') || node.nr;
+          drawLabel(names, p.x, p.y + 38, '#f0d9ae', 12.5);
+        } else {
+          drawLabel(node.nr, p.x, p.y + 30, 'rgba(214, 196, 164, 0.78)', 11);
+        }
+      }
+      const cls = catalog.classes.find((c) => c.id === st.className);
+      const asc = cls?.ascendancies.find((a) => a.id === st.ascendancy);
+      if (asc?.startNode) {
+        const node = tree.nodes[asc.startNode];
+        const p = node && screenById.get(node.i);
+        if (p) drawLabel(ruAsc(st.ascendancy), p.x, p.y + 32, 'rgba(160, 202, 255, 0.95)', 12);
       }
     }
-    drawState.visible = visible;
+    ctx.restore();
+    if (canvas && canvas.parentElement) {
+      canvas.parentElement.dataset.zoom = treeView.zoom.toFixed(2);
+      canvas.parentElement.dataset.hover = hoverId == null ? '' : String(hoverId);
+      canvas.parentElement.dataset.nodes = String(drawState.nodes.length);
+    }
   }
 
   function hitNode(clientX, clientY) {
-    if (!canvas || !drawState.visible || !tree) return null;
+    if (!canvas || !tree) return null;
     const rect = canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
+    const sx = (clientX - rect.left) * (drawState.width / (rect.width || 1));
+    const sy = (clientY - rect.top) * (drawState.height / (rect.height || 1));
     let best = null;
-    let bestDist = 10;
-    for (const node of drawState.visible) {
-      const p = nodeToScreen(node);
-      const d = Math.hypot(p.x - sx, p.y - sy);
-      const kind = nodeKind(node);
-      const threshold = kind === 'keystone' ? 11 : kind === 'notable' ? 9 : 7;
-      if (d < threshold && d < bestDist) { best = node; bestDist = d; }
+    let bestDist = Infinity;
+    for (const item of drawState.nodes) {
+      const d = Math.hypot(item.sx - sx, item.sy - sy);
+      if (d <= item.r && d < bestDist) { best = item.node; bestDist = d; }
     }
     return best;
   }
@@ -1049,11 +1519,27 @@
   function tooltipFor(node) {
     if (!node || !payload) return '';
     const st = payload.state;
-    const stats = nodeStatTexts(node, st);
+    const stats = nodeRuStats(node, st);
     const kind = nodeKind(node);
-    const typeLabel = node.a ? `Восхождение · ${ASC_RU[node.a] || node.a}` : kind === 'keystone' ? 'Ключевой узел' : kind === 'notable' ? 'Ключевой пассив' : kind === 'attribute' ? 'Атрибут' : kind === 'jewel' ? 'Сокет самоцвета' : 'Пассив';
+    let typeLabel = nodeTypeLabel(node);
+    if (kind === 'classStart') typeLabel = 'Старт класса';
     const allocated = st.allocatedNodes.includes(node.i);
-    return `<b>${esc(node.n || 'Узел')}</b><em>${esc(typeLabel)}${allocated ? ' · выделен' : ''}</em>${stats.length ? stats.map((s) => `<span>${esc(s)}</span>`).join('') : '<span class="is-muted">Без собственных статов (путь или сокет)</span>'}<i>${allocated ? 'Клик — снять узел (и отключённые от старта)' : nodeSelectable(node) ? 'Клик — выделить (кратчайший путь)' : 'Транзитный узел'}</i>`;
+    let body;
+    if (stats.length) body = stats.map((s) => `<span>${esc(s)}</span>`).join('');
+    else if (kind === 'mastery') body = '<span class="is-muted">Мастерство: эффект выбирается в игре; в упрощённой модели не учитывается.</span>';
+    else if (kind === 'classStart' || kind === 'ascStart') body = '<span class="is-muted">Стартовый узел</span>';
+    else body = '<span class="is-muted">Без собственных статов (путь или сокет)</span>';
+    const flavour = (node.fl || []).map((s) => `<span class="is-flavour">${esc(s)}</span>`).join('');
+    const hint = allocated
+      ? 'Клик — снять узел (и отключённые от старта)'
+      : nodeSelectable(node)
+        ? 'Клик — выделить (кратчайший путь)'
+        : kind === 'mastery'
+          ? 'Мастерство — только для ориентира'
+          : kind === 'classStart' || kind === 'ascStart'
+            ? 'Стартовый узел'
+            : 'Транзитный узел';
+    return `<b>${esc(ruNodeName(node))}</b><em>${esc(typeLabel)}${allocated ? ' · выделен' : ''}</em>${body}${flavour}<i>${hint}</i>`;
   }
 
   function bindCanvasEvents() {
@@ -1083,9 +1569,11 @@
             tooltipEl.innerHTML = tooltipFor(node);
             tooltipEl.hidden = false;
             const wrapRect = wrapEl.getBoundingClientRect();
-            const x = Math.min(event.clientX - wrapRect.left + 14, wrapRect.width - 270);
-            const y = Math.max(8, Math.min(event.clientY - wrapRect.top + 14, wrapRect.height - 160));
-            tooltipEl.style.left = `${Math.max(8, x)}px`;
+            const tw = tooltipEl.offsetWidth || 300;
+            const th = tooltipEl.offsetHeight || 160;
+            const x = Math.max(8, Math.min(event.clientX - wrapRect.left + 14, wrapRect.width - tw - 8));
+            const y = Math.max(8, Math.min(event.clientY - wrapRect.top + 14, wrapRect.height - th - 8));
+            tooltipEl.style.left = `${x}px`;
             tooltipEl.style.top = `${y}px`;
           } else {
             tooltipEl.hidden = true;
@@ -1097,7 +1585,7 @@
       if (!canvas || !canvas.contains(event.target)) return;
       if (event.button !== 0) return;
       const node = hitNode(event.clientX, event.clientY);
-      // Клик по узлу обрабатываем в click; перетаскивание начинаем всегда.
+      // Клик по узлу обрабатываем в mouseup; перетаскивание начинаем всегда.
       dragging = { x: event.clientX, y: event.clientY, moved: false, nodeId: node ? node.i : null };
     });
     window.addEventListener('mouseup', (event) => {
@@ -1126,12 +1614,12 @@
       const cy = event.clientY - rect.top;
       const oldZoom = treeView.zoom;
       const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
-      const newZoom = Math.max(0.6, Math.min(9, oldZoom * factor));
+      const newZoom = Math.max(0.65, Math.min(32, oldZoom * factor));
       if (newZoom === oldZoom) return;
       // Зум относительно курсора: точка мира под курсором остаётся на месте.
       const ratio = newZoom / oldZoom;
       const w = drawState.width || 640;
-      const h = drawState.height || 430;
+      const h = drawState.height || 470;
       treeView.panX = (cx - w / 2) * (1 - ratio) + treeView.panX * ratio;
       treeView.panY = (cy - h / 2) * (1 - ratio) + treeView.panY * ratio;
       treeView.zoom = newZoom;
@@ -1152,8 +1640,8 @@
       case 'deallocate': treeAction({ type: 'deallocate', nodeId: Number(el.dataset.node) }); break;
       case 'tree-clear': treeAction({ type: 'clear-tree' }); break;
       case 'tree-reset': treeView.zoom = 1; treeView.panX = 0; treeView.panY = 0; drawTree(); break;
-      case 'tree-zoom-in': treeView.zoom = Math.min(9, treeView.zoom * 1.25); drawTree(); break;
-      case 'tree-zoom-out': treeView.zoom = Math.max(0.6, treeView.zoom / 1.25); drawTree(); break;
+      case 'tree-zoom-in': treeView.zoom = Math.min(32, treeView.zoom * 1.25); drawTree(); break;
+      case 'tree-zoom-out': treeView.zoom = Math.max(0.65, treeView.zoom / 1.25); drawTree(); break;
       case 'toggle-picker': pickerOpen = !pickerOpen; supportQuery = ''; render(); break;
       case 'pick-skill': pickSkill(el.dataset.skill); break;
       case 'remove-support': patch({ supports: payload.state.supports.filter((id) => id !== el.dataset.support) }); break;

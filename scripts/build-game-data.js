@@ -396,15 +396,16 @@ function buildTree(constants) {
     if (node.classesStart) flags |= NODE_FLAGS.classStart;
     if (node.isOnlyImage && !stats.length && !node.isNotable && !node.isKeystone) flags |= NODE_FLAGS.image;
     if (node.isMultipleChoiceOption) flags |= NODE_FLAGS.choice;
-    const groupIndex = Number(node.group);
-    const group = groups[groupIndex] || {};
+    // В выгрузке PoB node.group — 1-based индекс в массиве groups (в Lua массивы с 1).
+    const group = groups[Number(node.group) - 1] || {};
     const orbit = Number(node.orbit) || 0;
     const absOrbit = Math.abs(orbit);
     const radius = absOrbit < orbitRadii.length ? orbitRadii[absOrbit] : 0;
     const angles = absOrbit < orbitAngles.length ? orbitAngles[absOrbit] : [0];
-    const angle = angles[Number(node.orbitIndex) % angles.length] || 0;
-    const x = Math.round(((Number(group.x) || 0) + radius * Math.cos(angle)) * 10) / 10;
-    const y = Math.round(((Number(group.y) || 0) + radius * Math.sin(angle)) * 10) / 10;
+    const angle = angles[Number(node.orbitIndex)] || 0;
+    // Та же формула, что в PoB2 (PassiveTree.lua): x = gx + sin(angle)·r, y = gy − cos(angle)·r.
+    const x = Math.round(((Number(group.x) || 0) + Math.sin(angle) * radius) * 10) / 10;
+    const y = Math.round(((Number(group.y) || 0) - Math.cos(angle) * radius) * 10) / 10;
     const entry = {
       i: Number(id),
       n: node.name || '',
